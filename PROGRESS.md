@@ -16,7 +16,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U06 | Execution backend | DONE |
 | U07 | End-to-end worker | DONE |
 | U08 | Recommendation engine | DONE |
-| U09 | Documents and storage | TODO |
+| U09 | Documents and storage | DONE |
 | U10 | Ingestion pipeline | TODO |
 | U11 | Knowledge Hub | TODO |
 | U12 | Research Discovery agent | TODO |
@@ -30,7 +30,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 163 tests, 0 failures, 0 skipped
+**Test suites (2026-12-08, Docker available):** Java 181 tests, 0 failures, 0 skipped
 (`cd backend/api && mvn -B clean test`); Python 104 passed (`cd backend/agent-runtime && uv run pytest`);
 `uv run lint-imports`: 3 contracts kept.
 
@@ -513,6 +513,69 @@ scripts/smoke-recommendations.py            # analyzer mode; stop the runtime an
 
 **Next unit**: U09, documents and storage.
 
+## U09: Documents and storage
+
+**Built** (blueprint Ch.15.3 steps 1-3, Ch.17.8, Ch.20.10, Ch.22.1 "Validation" and "Storage", Ch.25.1 uploads,
+Ch.27.1 Workflow A)
+- `storage` module on the AWS SDK v2 (S3 API, JDK URLConnection transport, path-style, checksums only where the API
+  requires them): presigned PUT that signs the key, content type and length; presigned GET that forces
+  `application/pdf` and `attachment`; a streaming read that measures size, SHA-256 and the first bytes; deletes. It
+  makes no authorisation decisions (ArchUnit). The bucket is created at start when missing (`S3_CREATE_BUCKET`).
+- Flyway V4: `document_uploads` holds a registration (key, file name, size, type, hash) until it is completed (D31),
+  plus indexes for the purge, the job lookup and per-stream outbox reads.
+- `document` module:
+  - `UploadPolicy`: PDF only by MIME type and extension (415), at most 50 MB (413), SHA-256 and file name checks
+    (400); key `projects/{projectId}/documents/{documentId}/v{n}.pdf`, never the user's file name.
+  - Register: Editor on an active project; registrations in a project are serialised (advisory lock) so the
+    duplicate check (409 DUPLICATE_DOCUMENT with the existing `documentId`) and the quota (409 QUOTA_EXCEEDED, A40)
+    cannot race. 201 with `{documentId, versionNo, upload{url, method, expiresInSeconds: 600}}`.
+  - New version: same flow, next version number; an upload never completed is replaced and its object removed.
+  - Complete: reads the object back (outside any transaction). Missing: 409 UPLOAD_MISSING, and the upload stays
+    pending. Wrong size, hash or not `%PDF-`: the object is deleted, 422 FILE_REJECTED with `reason`, and a document
+    without a verified version becomes FAILED. Otherwise, in one transaction: a PAPER `project_sources` row (first
+    version), `document_versions`, an `ingestion_jobs` row QUEUED at VALIDATE, and an INGEST outbox row
+    `{type, ingestionJobId, schema}`; the document goes to PROCESSING unless it already has a current version (A41).
+    A repeated call returns the same answer.
+  - Reads (Viewer): keyset list, processing status (`status, stage, jobStatus, errorCode, pageCount, warnings,
+    versionNo`), content URL (300 s; `?version=`, default current, else newest verified).
+  - Delete (Editor): 409 DOCUMENT_IN_USE while an unfinished run names the document (A42). Otherwise, in one
+    transaction: DELETING and `deleted_at` (gone from lists and retrieval), chunks deactivated, open jobs cancelled,
+    citing findings marked stale and only then their evidence moved from the chunk to the document's source (D34),
+    audit `document.delete`. 202 `{status: DELETING, affectedFindings}`.
+  - `DocumentMaintenance` + `DocumentScheduler`: ingest relay to `rw:ingestion-commands` every 500 ms (commands of
+    cancelled jobs are dropped), purge every 10 s (objects first, then the row; versions, chunks, embeddings, jobs and
+    uploads cascade), sweeper every 10 min for uploads not completed within 24 h (A44).
+- Outbox and XADD moved to `common.repository` (`OutboxRepository.lockDue(stream, n)`, `StreamPublisher`); the
+  execution relay reads `rw:agent-commands` only (D32).
+- `knowledge`: `DocumentKnowledge` (creates the uploaded paper's source, counts citing findings, releases a
+  document's evidence) and `TitleFingerprint`.
+- `scripts/smoke-documents.py` (live register, PUT, complete, relay, reads, delete, purge).
+
+**Tests**: Java 181 (was 163): `UploadPolicyTest` (6: status codes, normalisation, keys, rejection reasons, titles),
+`TitleFingerprintTest`, `DocumentIntegrationTest` (11, against a SeaweedFS container: full flow including the relayed
+command and the downloaded bytes and headers; validation and duplicates; quota; UPLOAD_MISSING then retry; non-PDF
+and swapped file rejected and deleted; the presigned URL refuses another type or size (403); a new version keeps the
+document READY; delete blocked by a run, then evidence kept on the source, findings stale, audit, purge removes file
+and rows; sweeper; roles and isolation). The isolation suite covers the 7 new routes; the schema test counts 31 tables.
+Python unchanged: 104 passed, 3 import contracts kept.
+
+**Verified live** (Compose stack, `scripts/run-api.sh`): `smoke-documents.py` passed 21/21: register 201 with the
+key format; 409 DUPLICATE_DOCUMENT, 415, 413; 409 UPLOAD_MISSING; PUT of another size refused by SeaweedFS (403);
+PUT 200; complete 202 PROCESSING; job QUEUED; PAPER source linked; the scheduled relay put the INGEST command on
+`rw:ingestion-commands`; status PROCESSING at VALIDATE; list; content download identical, as an attachment; delete
+202, 404 at once, job CANCELLED; the scheduled purge removed the rows and the file.
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh                          # terminal 1
+scripts/smoke-documents.py                  # terminal 2
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
+**Next unit**: U10, ingestion pipeline (claim, extract, chunk, embed, callbacks, activation).
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -546,6 +609,10 @@ scripts/smoke-recommendations.py            # analyzer mode; stop the runtime an
 | D28 | U08 | Recommendation responses add `ambiguities`, per-card `userDecision`, and `action`/`note` on missing prerequisites; the score is not returned | The UI asks one clarifying question and offers a fix action (Ch.8.1, Ch.10.4); "never a percentage" (Ch.10.3) |
 | D29 | U08 | The Core's runtime client uses the JDK HTTP client in `agent/repository` and real ES256 service tokens, not Spring `RestClient` with a static token (Appendix D) | ArchUnit keeps Spring's web stack out of the data layer; Appendix D marks the token as illustrative |
 | D30 | U08 | The fallback's keyword rules live in `contracts/intent-rules.yaml` and also drive the fake LLM provider's intents | Ch.8.1 names the fallback but not its rules; one shared file keeps Java and Python identical and lets the keyless setup exercise analyzer mode |
+| D31 | U09 | New table `document_uploads` (Flyway V4) holds a registered upload until completion; `document_versions` is created only after the Core verified the object | Ch.15.3 creates the version at step 3, but the key, size, type and hash the URL is limited to must be kept from step 1; `document_versions` requires a verified hash and size |
+| D32 | U09 | The outbox repository and XADD moved from `execution` to `common.repository`; each module relays its own stream (`rw:agent-commands`, `rw:ingestion-commands`) | `execution` already depends on `document`, so the document module cannot use the execution outbox without a cycle (ArchUnit) |
+| D33 | U09 | Document responses add fields: `versionNo` on register and complete; `documentId`, `versionNo`, `jobStatus`, `errorCode` on status; `versionNo`, `sizeBytes`, `pageCount`, `createdAt` on list items; `reason` on FILE_REJECTED | The UI needs them for progress and history (FR-03); the blueprint examples are minimal |
+| D34 | U09 | DELETE marks citing findings stale and moves their evidence from the chunk to the source at once, in the same transaction that hides the document; the purge repeats it, then deletes files and rows | Ch.17.8 orders the steps (stale first, then unlink) but leaves the timing open; doing it at once keeps findings honest while the purge waits |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -590,6 +657,12 @@ scripts/smoke-recommendations.py            # analyzer mode; stop the runtime an
 | A37 | U08 | Readiness uses prerequisites that are unconditional or tied to a requested capability; `DATA_FILE` counts 0 until tabular uploads exist (Phase 7). A rationale "mentions a capability the agent lacks" when it contains that capability's id or vocabulary label. |
 | A38 | U08 | The `intent` column stores the checked intent plus `relevance`, `rationales`, `intentSummary` and `suggestedOrder`, so a stored request can be shown and evaluated without recomputing. Requests and their items are visible to every project member (Viewer), as Ch.20.6 states. |
 | A39 | U08 | The labelled set starts with 25 requests (`evals/recommendation/requests.yaml`). Growing it to 150+, the evaluation runner and the Ch.29 targets (top-1 >= 85 %, recall@3 >= 95 %, false recommendations <= 5 %) belong to U21; measuring them needs a real model, since the fake analyzer equals the rules. |
+| A40 | U09 | Upload quota: 500 documents and 5 GiB per project (`RW_MAX_DOCUMENTS_PER_PROJECT`, `RW_MAX_DOCUMENT_BYTES_PER_PROJECT`), counting verified versions and pending uploads of documents not deleted; exceeding it gives 409 QUOTA_EXCEEDED. The blueprint asks for a quota without numbers or a code. |
+| A41 | U09 | Status UPLOADED is not used: completion verifies and queues in one call, so a first upload goes PENDING_UPLOAD -> PROCESSING (the 202 body of Ch.20.10). A new version leaves a READY or PARTIAL document as it is; U10 switches the current version when processing succeeds (Ch.22.4). A rejected first upload makes the document FAILED; the user may upload a new version or delete it. |
+| A42 | U09 | DOCUMENT_IN_USE applies to runs in CREATED, QUEUED, RUNNING or WAITING_FOR_USER whose input names the document (`document_ids` / `document_id`). Runs over the whole project do not block; the document just drops out of their retrieval. |
+| A43 | U09 | A duplicate is the same SHA-256 in any version or pending upload of a document of the same project that is not deleted, including the document receiving a new version. This also makes a repeated registration (double click) answer 409 with the first `documentId`, so the Idempotency-Key that Ch.20.1 recommends for uploads is not required. |
+| A44 | U09 | The PUT URL lasts 600 s, but completion is accepted until the upload is purged 24 h after registration (Ch.27.1), together with documents that never received a file. Every first upload creates a PAPER source (INCLUDED, titled from the file name, `metadata.origin = UPLOAD`) that ingestion will enrich (U10/U11). |
+| A45 | U09 | The Core checks size, `%PDF-` bytes and SHA-256. Encryption, the 500-page limit and the malware scan of Ch.22.1 run in the ingestion worker (U10), which parses the file in its sandbox (Ch.25.1). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -606,11 +679,15 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | Decided in U08 (D26) |
+| Where a registered upload's key, size and hash live before `document_versions` exists | Decided in U09 (D31) |
 | Active quota counts CREATED/QUEUED/RUNNING; `ix_exec_active` also includes WAITING_FOR_USER | Decided in U06 (A22) |
 | Per-conversation one-active-execution limit missing from the example service | Done in U06 (A22) |
 | Appendix D `pom.xml` says Java 21 + Boot 4.1.3; stack says Java 25 + Boot 4.2 | Decided in U01: 25 + 4.2.0 (D7) |
 
 ## Known issues
+
+- Browsers upload straight to SeaweedFS (`S3_PUBLIC_ENDPOINT`), which needs a CORS rule for the web origin; it is
+  added with the frontend (U15). Scripts and tests are not affected.
 
 - VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
   "Unresolved compilation problems", run `mvn clean test`.

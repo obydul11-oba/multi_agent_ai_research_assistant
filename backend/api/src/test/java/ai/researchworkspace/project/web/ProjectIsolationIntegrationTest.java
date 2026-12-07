@@ -70,7 +70,17 @@ class ProjectIsolationIntegrationTest {
                     "{\"requestText\":\"Compare the canary papers please\"}"),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/recommendations/{requestId}", null),
             new Route(HttpMethod.POST,
-                    "/api/v1/projects/{projectId}/recommendations/{requestId}/items/{recommendationId}/dismiss", null));
+                    "/api/v1/projects/{projectId}/recommendations/{requestId}/items/{recommendationId}/dismiss", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/documents", "{\"filename\":\"x.pdf\","
+                    + "\"sizeBytes\":10,\"mimeType\":\"application/pdf\",\"sha256\":\"" + "a".repeat(64) + "\"}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/documents", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/documents/{documentId}/versions",
+                    "{\"filename\":\"x.pdf\",\"sizeBytes\":10,\"mimeType\":\"application/pdf\",\"sha256\":\""
+                            + "b".repeat(64) + "\"}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/documents/{documentId}/complete", null),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/documents/{documentId}/status", null),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/documents/{documentId}/content", null),
+            new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/documents/{documentId}", null));
 
     /**
      * Id-bearing routes that are not tenant data, so the two-user check does not apply. Each needs a reason.
@@ -92,6 +102,7 @@ class ProjectIsolationIntegrationTest {
     String executionId;
     String requestId;
     String recommendationId;
+    String documentId;
     @Autowired ai.researchworkspace.agent.service.AgentCatalogService catalog;
 
     @BeforeEach
@@ -107,6 +118,7 @@ class ProjectIsolationIntegrationTest {
         ai.researchworkspace.testsupport.TestAgents.seed(jdbc, catalog);
         UUID doc = ai.researchworkspace.testsupport.TestAgents.document(jdbc, UUID.fromString(projectId), owner.id(),
                 "READY");
+        documentId = doc.toString();
         MvcResult conv = mvc.perform(owner.apply(post("/api/v1/projects/" + projectId + "/conversations"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"agentId\":\"test-review\",\"title\":\"Secret thread\"}"))
                 .andExpect(status().isCreated()).andReturn();
@@ -144,7 +156,8 @@ class ProjectIsolationIntegrationTest {
     String fill(String template) {
         return template.replace("{projectId}", projectId).replace("{noteId}", noteId)
                 .replace("{conversationId}", conversationId).replace("{executionId}", executionId)
-                .replace("{requestId}", requestId).replace("{recommendationId}", recommendationId);
+                .replace("{requestId}", requestId).replace("{recommendationId}", recommendationId)
+                .replace("{documentId}", documentId);
     }
 
     void cancelSetUpExecution() throws Exception {
@@ -202,6 +215,8 @@ class ProjectIsolationIntegrationTest {
                 .param("p", UUID.fromString(projectId)).query(Long.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT user_decision FROM recommendations WHERE id = cast(:i AS uuid)")
                 .param("i", recommendationId).query(String.class).single()).isEqualTo("PENDING");
+        assertThat(jdbc.sql("SELECT status || count(*) OVER () FROM documents WHERE project_id = :p")
+                .param("p", UUID.fromString(projectId)).query(String.class).single()).isEqualTo("READY1");
         // The outsider's list does not contain it, and the canary appears nowhere in their responses.
         String list = mvc.perform(outsider.apply(get("/api/v1/projects"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

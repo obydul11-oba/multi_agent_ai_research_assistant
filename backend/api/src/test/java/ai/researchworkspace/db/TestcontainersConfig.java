@@ -1,6 +1,7 @@
 package ai.researchworkspace.db;
 
 import ai.researchworkspace.testsupport.FakeRuntime;
+import ai.researchworkspace.testsupport.SeaweedContainer;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
@@ -9,8 +10,8 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * Real PostgreSQL 18 + pgvector and Redis 8 for integration tests, wired in by @ServiceConnection; the runtime's
- * internal API is the in-process {@link FakeRuntime}.
+ * Real PostgreSQL 18 + pgvector, Redis 8 and SeaweedFS (S3) for integration tests; the runtime's internal API is the
+ * in-process {@link FakeRuntime}.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfig {
@@ -29,5 +30,15 @@ public class TestcontainersConfig {
     @Bean
     DynamicPropertyRegistrar fakeRuntime() {
         return registry -> registry.add("rw.runtime.base-url", FakeRuntime::url);
+    }
+
+    @Bean
+    DynamicPropertyRegistrar objectStorage() {
+        return registry -> {
+            registry.add("rw.storage.endpoint", SeaweedContainer::endpoint);
+            registry.add("rw.storage.access-key", () -> SeaweedContainer.ACCESS_KEY);
+            registry.add("rw.storage.secret-key", () -> SeaweedContainer.SECRET_KEY);
+            registry.add("rw.storage.bucket", () -> SeaweedContainer.BUCKET);
+        };
     }
 }

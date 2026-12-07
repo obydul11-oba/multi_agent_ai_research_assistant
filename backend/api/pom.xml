@@ -22,9 +22,22 @@
     <archunit.version>1.5.1</archunit.version>
     <bouncycastle.version>1.87</bouncycastle.version>
     <json-schema-validator.version>3.0.9</json-schema-validator.version>
+    <aws-sdk.version>2.60.0</aws-sdk.version>
     <!-- Flyway scripts live at the repo root (blueprint Ch.28) and are packaged into the jar. -->
     <rw.migrations.dir>${project.basedir}/../../db/migration</rw.migrations.dir>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>${aws-sdk.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <dependencies>
     <dependency>
@@ -85,6 +98,31 @@
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
       <version>${json-schema-validator.version}</version>
+    </dependency>
+
+    <!-- Object storage (S3 API; SeaweedFS in dev, Ch.18.1): presigned URLs, verification reads, deletes.
+         JDK URLConnection transport only; the Apache and Netty clients are not needed. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>apache-client</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>apache5-client</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>netty-nio-client</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>url-connection-client</artifactId>
     </dependency>
 
     <!-- Test -->

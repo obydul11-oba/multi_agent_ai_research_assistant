@@ -8,7 +8,8 @@ import ai.researchworkspace.execution.domain.ExecutionStatus;
 import ai.researchworkspace.execution.domain.RetryPolicy.ErrorClass;
 import ai.researchworkspace.execution.repository.ExecutionRedis;
 import ai.researchworkspace.execution.repository.ExecutionRepository;
-import ai.researchworkspace.execution.repository.OutboxRepository;
+import ai.researchworkspace.common.repository.OutboxRepository;
+import ai.researchworkspace.common.repository.StreamPublisher;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -34,18 +35,18 @@ public class ExecutionMaintenance {
 
     private final OutboxRepository outbox;
     private final ExecutionRepository executions;
-    private final ExecutionRedis redis;
+    private final StreamPublisher streams;
     private final ExecutionLifecycle lifecycle;
     private final ExecutionLimits limits;
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    public ExecutionMaintenance(OutboxRepository outbox, ExecutionRepository executions, ExecutionRedis redis,
+    public ExecutionMaintenance(OutboxRepository outbox, ExecutionRepository executions, StreamPublisher streams,
                                 ExecutionLifecycle lifecycle, ExecutionLimits limits,
                                 PlatformTransactionManager transactions, Clock clock) {
         this.outbox = outbox;
         this.executions = executions;
-        this.redis = redis;
+        this.streams = streams;
         this.lifecycle = lifecycle;
         this.limits = limits;
         this.tx = new TransactionTemplate(transactions);
@@ -59,7 +60,7 @@ public class ExecutionMaintenance {
     public int relayOnce() {
         Integer n = tx.execute(status -> {
             int published = 0;
-            for (OutboxRepository.Pending p : outbox.lockDue(BATCH)) {
+            for (OutboxRepository.Pending p : outbox.lockDue(ExecutionRedis.COMMAND_STREAM, BATCH)) {
                 Execution e = executions.find(p.aggregateId()).orElse(null);
                 if (e == null || e.status().terminal()) {
                     outbox.markPublished(p.id());   // nothing to run any more
@@ -68,7 +69,7 @@ public class ExecutionMaintenance {
                 try {
                     Map<String, String> fields = new LinkedHashMap<>();
                     p.payload().forEach((k, v) -> fields.put(k, String.valueOf(v)));
-                    redis.publishCommand(p.stream(), fields);
+                    streams.publish(p.stream(), fields);
                 } catch (RuntimeException ex) {
                     log.warn("outbox publish failed for row {}: {}", p.id(), ex.toString());
                     outbox.markFailed(p.id(), Duration.ofSeconds(Math.min(60, 1L << Math.min(p.attempts(), 6))));

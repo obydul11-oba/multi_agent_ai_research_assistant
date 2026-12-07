@@ -1,4 +1,4 @@
-package ai.researchworkspace.execution.repository;
+package ai.researchworkspace.common.repository;
 
 import java.time.Duration;
 import java.util.List;
@@ -12,6 +12,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Transactional outbox (blueprint Ch.17.5, ADR-005): a message is written in the same transaction as the state that
  * caused it and published to Redis by the relay afterwards. Delayed rows ({@code available_at}) implement retry backoff.
+ * Shared by every module that hands work to Python (agent runs, ingestion); each module relays its own stream.
  */
 @Repository
 public class OutboxRepository {
@@ -35,13 +36,13 @@ public class OutboxRepository {
                 .param("d", delay.toMillis() / 1000.0).update();
     }
 
-    /** Due, unpublished rows, locked so that several relays never publish the same row concurrently. */
-    public List<Pending> lockDue(int limit) {
+    /** Due, unpublished rows of one stream, locked so that several relays never publish the same row concurrently. */
+    public List<Pending> lockDue(String stream, int limit) {
         return jdbc.sql("""
                 SELECT id, stream, aggregate_id, payload, publish_attempts FROM outbox_events
-                WHERE published_at IS NULL AND available_at <= now()
+                WHERE stream = :s AND published_at IS NULL AND available_at <= now()
                 ORDER BY id LIMIT :limit FOR UPDATE SKIP LOCKED
-                """).param("limit", limit)
+                """).param("s", stream).param("limit", limit)
                 .query((rs, i) -> new Pending(rs.getLong("id"), rs.getString("stream"),
                         rs.getObject("aggregate_id", UUID.class), json.readValue(rs.getString("payload"), MAP),
                         rs.getInt("publish_attempts")))

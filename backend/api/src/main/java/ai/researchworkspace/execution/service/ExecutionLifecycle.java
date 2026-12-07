@@ -6,7 +6,7 @@ import ai.researchworkspace.execution.domain.ExecutionStatus;
 import ai.researchworkspace.execution.domain.RetryPolicy;
 import ai.researchworkspace.execution.repository.ExecutionRedis;
 import ai.researchworkspace.execution.repository.ExecutionRepository;
-import ai.researchworkspace.execution.repository.OutboxRepository;
+import ai.researchworkspace.common.repository.OutboxRepository;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;

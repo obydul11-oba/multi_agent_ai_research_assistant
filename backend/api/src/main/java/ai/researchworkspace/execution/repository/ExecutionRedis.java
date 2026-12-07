@@ -6,9 +6,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
-import org.springframework.data.redis.connection.stream.MapRecord;
-import org.springframework.data.redis.connection.stream.RecordId;
-import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
@@ -17,7 +14,8 @@ import org.springframework.stereotype.Repository;
 /**
  * Redis side of execution handling (blueprint Ch.19.1 "Redis Streams for the MVP", Ch.13.3, Ch.20.12):
  * <ul>
- *   <li>{@code rw:agent-commands}: the work stream the Python workers consume (identifiers only);</li>
+ *   <li>{@code rw:agent-commands}: the work stream the Python workers consume (identifiers only; published through
+ *       the outbox and {@code common.repository.StreamPublisher});</li>
  *   <li>{@code rw:exec-events}: pub/sub notification that an execution has new events, so whichever API instance
  *       holds the SSE stream reads them from PostgreSQL;</li>
  *   <li>{@code rw:cancel:{id}}: cancel flag the worker may check between heartbeats;</li>
@@ -37,16 +35,6 @@ public class ExecutionRedis {
     public ExecutionRedis(StringRedisTemplate redis, RedisMessageListenerContainer listeners) {
         this.redis = redis;
         this.listeners = listeners;
-    }
-
-    /** XADD; returns the stream entry id. */
-    public String publishCommand(String stream, Map<String, String> fields) {
-        MapRecord<String, String, String> record = StreamRecords.newRecord().in(stream).ofMap(fields);
-        RecordId id = redis.opsForStream().add(record);
-        if (id == null) {
-            throw new IllegalStateException("XADD returned no id");
-        }
-        return id.getValue();
     }
 
     public void notifyEvents(UUID executionId) {

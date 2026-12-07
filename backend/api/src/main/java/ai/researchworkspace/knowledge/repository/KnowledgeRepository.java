@@ -9,7 +9,7 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** Data layer for the Knowledge Hub tables. Read-only checks for now; the hub itself arrives in U11. */
+/** Data layer for the Knowledge Hub tables. Checks, passage search and the document links; the hub arrives in U11. */
 @Repository
 public class KnowledgeRepository {
     private final JdbcClient jdbc;
@@ -89,5 +89,49 @@ public class KnowledgeRepository {
         return spec.query((rs, i) -> new Passage(rs.getObject("id", UUID.class),
                 rs.getObject("document_id", UUID.class), rs.getString("filename"), rs.getInt("page_start"),
                 rs.getString("section_path"), rs.getString("content"), rs.getDouble("rrf"))).list();
+    }
+
+    /** A PAPER source for an uploaded file (Ch.17.8: every uploaded paper has one, so evidence can outlive it). */
+    public UUID insertUploadedPaper(UUID projectId, String title, String fingerprint) {
+        return jdbc.sql("""
+                INSERT INTO project_sources (project_id, source_type, title, title_fingerprint, inclusion, metadata)
+                VALUES (:p, 'PAPER', :t, :fp, 'INCLUDED', '{"origin":"UPLOAD"}')
+                RETURNING id
+                """).param("p", projectId).param("t", title).param("fp", fingerprint).query(UUID.class).single();
+    }
+
+    /** Distinct findings with evidence on any chunk of any version of the document. */
+    public int countFindingsCitingDocument(UUID projectId, UUID documentId) {
+        return jdbc.sql("""
+                SELECT count(DISTINCT e.finding_id) FROM finding_evidence e
+                JOIN document_chunks c ON c.id = e.chunk_id AND c.project_id = :p
+                JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = :p
+                WHERE e.project_id = :p AND v.document_id = :d
+                """).param("p", projectId).param("d", documentId).query(Integer.class).single();
+    }
+
+    /** Marks every finding that cites the document stale (Ch.17.8 step 1 of removing a document). */
+    public int markFindingsCitingDocumentStale(UUID projectId, UUID documentId) {
+        return jdbc.sql("""
+                UPDATE research_findings f SET stale = true
+                WHERE f.project_id = :p AND NOT f.stale AND f.id IN (
+                  SELECT e.finding_id FROM finding_evidence e
+                  JOIN document_chunks c ON c.id = e.chunk_id AND c.project_id = :p
+                  JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = :p
+                  WHERE e.project_id = :p AND v.document_id = :d)
+                """).param("p", projectId).param("d", documentId).update();
+    }
+
+    /**
+     * Keeps the evidence as quoted text pointing at the document's source and drops the chunk link (Ch.17.8 step 2),
+     * so the chunks can be deleted. Returns the rows changed.
+     */
+    public int detachEvidenceFromDocument(UUID projectId, UUID documentId, UUID sourceId) {
+        return jdbc.sql("""
+                UPDATE finding_evidence e SET chunk_id = NULL, source_id = coalesce(e.source_id, :s)
+                FROM document_chunks c, document_versions v
+                WHERE e.project_id = :p AND c.id = e.chunk_id AND c.project_id = :p
+                  AND v.id = c.document_version_id AND v.project_id = :p AND v.document_id = :d
+                """).param("p", projectId).param("d", documentId).param("s", sourceId).update();
     }
 }

@@ -73,6 +73,24 @@ rw:
     read-timeout: 8s          # Ch.8 Figure 5 "Intent Analyzer responds in 8 s?"
   recommendation:
     per-user-per-hour: ${RW_RECOMMENDATIONS_PER_HOUR:30}
+  storage:
+    # S3-compatible object storage (SeaweedFS in Compose, Ch.18.1). public-endpoint is the host written into
+    # presigned URLs (browser and workers); it defaults to endpoint.
+    endpoint: ${S3_ENDPOINT:http://localhost:8333}
+    public-endpoint: ${S3_PUBLIC_ENDPOINT:}
+    region: ${S3_REGION:us-east-1}
+    bucket: ${S3_BUCKET:research-workspace}
+    access-key: ${S3_ACCESS_KEY:}
+    secret-key: ${S3_SECRET_KEY:}
+    create-bucket: ${S3_CREATE_BUCKET:true}
+  documents:
+    # Ch.20.10 / Ch.22.1 / Ch.27.1. Quotas are assumptions (A40): the blueprint names a quota but no numbers.
+    scheduling-enabled: ${RW_EXECUTION_SCHEDULING:true}   # ingest relay, purge, upload sweeper
+    max-per-project: ${RW_MAX_DOCUMENTS_PER_PROJECT:500}
+    max-bytes-per-project: ${RW_MAX_DOCUMENT_BYTES_PER_PROJECT:5368709120}
+    upload-url-ttl: 600s
+    content-url-ttl: 300s
+    pending-retention: 24h
   session:
     # The rw_session cookie is built in SecurityConfig (HttpOnly, SameSite=Lax). Browsers accept Secure cookies on
     # http://localhost; set false only for another plain-HTTP dev host.

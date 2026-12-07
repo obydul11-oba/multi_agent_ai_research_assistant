@@ -35,3 +35,5 @@ rw:
   execution:
     # Tests drive the relay and sweeper by hand.
     scheduling-enabled: false
+  documents:
+    scheduling-enabled: false

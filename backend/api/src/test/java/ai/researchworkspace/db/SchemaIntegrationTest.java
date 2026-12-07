@@ -42,13 +42,14 @@ class SchemaIntegrationTest {
     @Autowired MockMvc mvc;
 
     @Test
-    void flywayCreatesAllThirtyTablesOnPostgres18WithExtensions() {
+    void flywayCreatesTheBlueprintTablesPlusAdditionsOnPostgres18WithExtensions() {
         List<String> tables = jdbc.sql("""
                 SELECT table_name FROM information_schema.tables
                 WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
                   AND table_name <> 'flyway_schema_history' ORDER BY table_name
                 """).query(String.class).list();
-        assertThat(tables).hasSize(30).contains(
+        // The blueprint's 30 tables (Ch.17) plus additions recorded as deviations: document_uploads (V4, D31).
+        assertThat(tables).hasSize(31).contains("document_uploads",
                 "users", "projects", "agent_executions", "execution_attempts", "document_chunks",
                 "chunk_embeddings", "research_findings", "finding_evidence", "outbox_events", "audit_log");
         assertThat(jdbc.sql("SELECT extname FROM pg_extension").query(String.class).list())
