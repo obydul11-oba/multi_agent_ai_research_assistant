@@ -49,6 +49,22 @@ rw:
       issuers:
         ci-publisher: ${RW_CI_PUBLISHER_PUBLIC_KEY:}
         agent-runtime: ${RW_AGENT_RUNTIME_PUBLIC_KEY:}
+  core:
+    # The Core's own ES256 key pair (PEM): signs execution grant tokens (Ch.19.6) and, from U08, service tokens to the
+    # runtime. Dev keys: scripts/gen-dev-keys.sh (core-api); scripts/run-api.sh exports them. Production: secret manager.
+    private-key: ${RW_CORE_API_PRIVATE_KEY:}
+    public-key: ${RW_CORE_API_PUBLIC_KEY:}
+  execution:
+    # Blueprint Ch.13.3 defaults.
+    scheduling-enabled: ${RW_EXECUTION_SCHEDULING:true}   # outbox relay, reaper, sweeper
+    max-active-per-user: 3
+    daily-cost-cap-micro-usd: ${RW_DAILY_COST_CAP_MICRO_USD:5000000}   # 5 USD per user per UTC day (open decision O-5)
+    lease: 60s
+    execution-deadline: 30m
+    queue-wait: 15m
+    wait-for-user: 7d
+    reconcile-after: 2m
+    max-streams-per-user: 5
   session:
     # The rw_session cookie is built in SecurityConfig (HttpOnly, SameSite=Lax). Browsers accept Secure cookies on
     # http://localhost; set false only for another plain-HTTP dev host.

@@ -189,4 +189,10 @@ public class ProjectService {
         }
         return v.isEmpty() ? null : v;
     }
+
+    /** True if the project has a research topic (prerequisite RESEARCH_TOPIC). The caller has checked access. */
+    @Transactional(readOnly = true)
+    public boolean hasResearchTopic(UUID projectId) {
+        return projects.researchTopicSet(projectId);
+    }
 }

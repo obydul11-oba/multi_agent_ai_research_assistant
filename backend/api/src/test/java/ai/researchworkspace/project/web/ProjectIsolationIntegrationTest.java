@@ -50,7 +50,22 @@ class ProjectIsolationIntegrationTest {
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/notes", null),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/notes/{noteId}", null),
             new Route(HttpMethod.PATCH, "/api/v1/projects/{projectId}/notes/{noteId}", "{\"title\":\"stolen\"}"),
-            new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/notes/{noteId}", null));
+            new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/notes/{noteId}", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/conversations",
+                    "{\"agentId\":\"test-review\",\"title\":\"x\"}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/conversations", null),
+            new Route(HttpMethod.GET, "/api/v1/conversations/{conversationId}", null),
+            new Route(HttpMethod.GET, "/api/v1/conversations/{conversationId}/messages", null),
+            new Route(HttpMethod.POST, "/api/v1/conversations/{conversationId}/messages", "{\"content\":\"x\"}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/executions",
+                    "{\"agentId\":\"test-review\",\"conversationId\":\"{conversationId}\",\"input\":{}}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/executions", null),
+            new Route(HttpMethod.GET, "/api/v1/executions/{executionId}", null),
+            new Route(HttpMethod.GET, "/api/v1/executions/{executionId}/events", null),
+            new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/cancel", null),
+            new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/answer", "{\"answer\":\"x\"}"),
+            new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/resume", null),
+            new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/output/reuse", "{\"decision\":\"APPROVE\"}"));
 
     /**
      * Id-bearing routes that are not tenant data, so the two-user check does not apply. Each needs a reason.
@@ -68,6 +83,9 @@ class ProjectIsolationIntegrationTest {
     SignedIn outsider;
     String projectId;
     String noteId;
+    String conversationId;
+    String executionId;
+    @Autowired ai.researchworkspace.agent.service.AgentCatalogService catalog;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -78,6 +96,21 @@ class ProjectIsolationIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Secret\",\"body\":\"canary-7f3a\"}"))
                 .andExpect(status().isCreated()).andReturn();
         noteId = JsonPath.read(note.getResponse().getContentAsString(), "$.noteId");
+        // A conversation and an execution in the victim project.
+        ai.researchworkspace.testsupport.TestAgents.seed(jdbc, catalog);
+        UUID doc = ai.researchworkspace.testsupport.TestAgents.document(jdbc, UUID.fromString(projectId), owner.id(),
+                "READY");
+        MvcResult conv = mvc.perform(owner.apply(post("/api/v1/projects/" + projectId + "/conversations"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"agentId\":\"test-review\",\"title\":\"Secret thread\"}"))
+                .andExpect(status().isCreated()).andReturn();
+        conversationId = JsonPath.read(conv.getResponse().getContentAsString(), "$.id");
+        MvcResult exec = mvc.perform(owner.apply(post("/api/v1/projects/" + projectId + "/executions"))
+                        .header("Idempotency-Key", "isolation-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agentId\":\"test-review\",\"conversationId\":\"" + conversationId
+                                + "\",\"input\":{\"question\":\"canary-7f3a question\",\"document_ids\":[\"" + doc + "\"]}}"))
+                .andExpect(status().isAccepted()).andReturn();
+        executionId = JsonPath.read(exec.getResponse().getContentAsString(), "$.executionId");
     }
 
     String create(SignedIn user, String name) throws Exception {
@@ -88,7 +121,13 @@ class ProjectIsolationIntegrationTest {
     }
 
     String fill(String template) {
-        return template.replace("{projectId}", projectId).replace("{noteId}", noteId);
+        return template.replace("{projectId}", projectId).replace("{noteId}", noteId)
+                .replace("{conversationId}", conversationId).replace("{executionId}", executionId);
+    }
+
+    void cancelSetUpExecution() throws Exception {
+        mvc.perform(owner.apply(post("/api/v1/executions/" + executionId + "/cancel")))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("CANCELLED"));
     }
 
     @Test
@@ -113,9 +152,10 @@ class ProjectIsolationIntegrationTest {
     @Test
     void outsiderGets404OnEveryRouteAndChangesNothing() throws Exception {
         for (Route route : ROUTES) {
-            var req = outsider.apply(request(route.method(), fill(route.path())));
+            var req = outsider.apply(request(route.method(), fill(route.path())))
+                    .header("Idempotency-Key", "outsider-" + UUID.randomUUID());
             if (route.body() != null) {
-                req = req.contentType(MediaType.APPLICATION_JSON).content(route.body());
+                req = req.contentType(MediaType.APPLICATION_JSON).content(fill(route.body()));
             }
             mvc.perform(req)
                     .andExpect(status().isNotFound())
@@ -129,6 +169,13 @@ class ProjectIsolationIntegrationTest {
                 .andExpect(jsonPath("$.version").value(0));
         mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/notes/" + noteId)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Secret"));
+        mvc.perform(owner.apply(get("/api/v1/executions/" + executionId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CREATED"))
+                .andExpect(jsonPath("$.cancelRequested").value(false));
+        mvc.perform(owner.apply(get("/api/v1/conversations/" + conversationId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messageCount").value(0));
+        assertThat(jdbc.sql("SELECT count(*) FROM agent_executions WHERE project_id = :p")
+                .param("p", UUID.fromString(projectId)).query(Long.class).single()).isEqualTo(1);
         // The outsider's list does not contain it, and the canary appears nowhere in their responses.
         String list = mvc.perform(outsider.apply(get("/api/v1/projects"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
@@ -151,6 +198,7 @@ class ProjectIsolationIntegrationTest {
 
     @Test
     void roleMatrixAndArchivedReadOnly() throws Exception {
+        cancelSetUpExecution();   // archive and delete are refused while an execution is unfinished (U03)
         SignedIn viewer = TestUsers.signUp(mvc, "viewer");
         SignedIn editor = TestUsers.signUp(mvc, "editor");
         addMember(viewer, "VIEWER");
@@ -181,6 +229,7 @@ class ProjectIsolationIntegrationTest {
 
     @Test
     void lifecycleVersioningPaginationAndDeletion() throws Exception {
+        cancelSetUpExecution();   // archive and delete are refused while an execution is unfinished (U03)
         for (int i = 0; i < 3; i++) {
             create(owner, "Extra " + i);
         }

@@ -14,3 +14,24 @@ rw:
           MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE71tlrFOMZTgNkK2cwjvO8iKQOwJn
           bG40mGEyookzsZwn6+p9YltdUFvBhw6jLSIxiE3ZWKFusEellkm+Q3N+yQ==
           -----END PUBLIC KEY-----
+        agent-runtime: |
+          -----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEn8KKc9VNH4ltKaWtfYyCA03esuEI
+          /ncv42XJZKsWAeqhPj/Lq/tdFpZfByGdKCLkI1H0SZfD9HMguxDgN8cRQg==
+          -----END PUBLIC KEY-----
+  core:
+    # TEST-ONLY Core signing key pair (grant tokens; later service tokens to the runtime)
+    private-key: |
+      -----BEGIN PRIVATE KEY-----
+      MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgXfF/oTPhgTd3mfIO
+      nzHtuJb92KDon6BKJ6JAkh9o0FShRANCAARfiNWWT9dNwyrUlLgLXLAJqZ3+Pybk
+      cxv0FFsh6McEcOO/V+Kz0F6bK+Qp2Zh1chHv2kS8f9BXM6XfGdse82ix
+      -----END PRIVATE KEY-----
+    public-key: |
+      -----BEGIN PUBLIC KEY-----
+      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEX4jVlk/XTcMq1JS4C1ywCamd/j8m
+      5HMb9BRbIejHBHDjv1fis9BemyvkKdmYdXIR79pEvH/QVzOl3xnbHvNosQ==
+      -----END PUBLIC KEY-----
+  execution:
+    # Tests drive the relay and sweeper by hand.
+    scheduling-enabled: false

@@ -3,6 +3,7 @@ package ai.researchworkspace.agent.service;
 import ai.researchworkspace.agent.domain.AgentErrorCodes;
 import ai.researchworkspace.agent.domain.AgentManifest;
 import ai.researchworkspace.agent.domain.AgentManifest.Outcome;
+import ai.researchworkspace.agent.domain.AgentRuntimeVersion;
 import ai.researchworkspace.agent.domain.AgentView;
 import ai.researchworkspace.agent.domain.Vocabulary;
 import ai.researchworkspace.agent.repository.AgentRepository;
@@ -151,9 +152,20 @@ public class AgentCatalogService {
 
     /** Tools an agent can actually use right now: granted by its manifest and enabled in the catalog (Ch.5.1 #4). */
     public Map<String, Integer> effectiveTools(AgentView agent) {
+        return effectiveTools(agent.tools());
+    }
+
+    /** A published version by id (uncached; executions pin the version they started with). */
+    public AgentRuntimeVersion runtimeVersion(UUID versionId) {
+        return agents.runtimeVersion(versionId)
+                .orElseThrow(() -> new IllegalStateException("agent version not found: " + versionId));
+    }
+
+    /** Tools granted to a version that are enabled in the catalog right now (Ch.5.1 #4, Ch.16.4). */
+    public Map<String, Integer> effectiveTools(Map<String, Integer> granted) {
         Set<String> enabled = tools.enabledIds();
         Map<String, Integer> out = new java.util.TreeMap<>();
-        agent.tools().forEach((tool, max) -> {
+        granted.forEach((tool, max) -> {
             if (enabled.contains(tool)) {
                 out.put(tool, max);
             }

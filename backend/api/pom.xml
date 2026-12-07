@@ -21,6 +21,7 @@
     <java.version>25</java.version>
     <archunit.version>1.5.1</archunit.version>
     <bouncycastle.version>1.87</bouncycastle.version>
+    <json-schema-validator.version>3.0.9</json-schema-validator.version>
     <!-- Flyway scripts live at the repo root (blueprint Ch.28) and are packaged into the jar. -->
     <rw.migrations.dir>${project.basedir}/../../db/migration</rw.migrations.dir>
   </properties>
@@ -78,6 +79,12 @@
       <groupId>org.bouncycastle</groupId>
       <artifactId>bcprov-jdk18on</artifactId>
       <version>${bouncycastle.version}</version>
+    </dependency>
+    <dependency>
+      <!-- Agent input/output validation against the published JSON Schemas (Ch.11.11); Jackson 3 line -->
+      <groupId>com.networknt</groupId>
+      <artifactId>json-schema-validator</artifactId>
+      <version>${json-schema-validator.version}</version>
     </dependency>
 
     <!-- Test -->

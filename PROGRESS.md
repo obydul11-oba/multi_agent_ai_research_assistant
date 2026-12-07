@@ -13,7 +13,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U03 | Projects, membership, access guard, notes | DONE |
 | U04 | Agent registry and tool catalog | DONE |
 | U05 | Python runtime foundation | DONE |
-| U06 | Execution backend | TODO |
+| U06 | Execution backend | DONE |
 | U07 | End-to-end worker | TODO |
 | U08 | Recommendation engine | TODO |
 | U09 | Documents and storage | TODO |
@@ -30,7 +30,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 117 tests, 0 failures, 0 skipped
+**Test suites (2026-12-08, Docker available):** Java 141 tests, 0 failures, 0 skipped
 (`cd backend/api && mvn -B clean test`); Python 61 passed (`cd backend/agent-runtime && uv run pytest`);
 `uv run lint-imports`: 3 contracts kept.
 
@@ -318,6 +318,73 @@ scripts/run-runtime.sh                         # another terminal; http://127.0.
 
 **Next unit**: U06, execution backend.
 
+## U06: Execution backend
+
+**Built** (blueprint Ch.11.11-11.12, Ch.13, Ch.19.3-19.7, Ch.20.7, Ch.20.9, Ch.20.12, Appendix D ExecutionService)
+- `conversation` module (Ch.20.9, D19): create a thread with one enabled agent, list own threads, get, list and post
+  messages (seq-ordered, opaque cursor, attachments must be documents of the project). Threads are visible only to
+  their creator; everyone else gets 404.
+- `execution` module:
+  - `ExecutionStatus` exactly as Ch.13.2; every transition is an UPDATE guarded by the current status.
+  - Start (`POST /projects/{id}/executions`, 202 + Location): `Idempotency-Key` (8-100; same key and body returns
+    the same run, different body 422), per-user row lock, 3 active runs per user, 1 unfinished run per conversation,
+    daily cost cap (429 COST_CAP), agent enabled (409 AGENT_UNAVAILABLE), JSON Schema validation of the input
+    against the stored version schema (networknt 3.0.9, Jackson 3), referenced documents in the project and usable,
+    blocking prerequisites (409 PREREQUISITE_MISSING), recommendation must match and is marked SELECTED. The row,
+    the outbox RUN message, the CREATED event and the audit row commit together.
+  - Read, history (`?agentId=&status=`, keyset), cancel (immediate unless RUNNING; RUNNING sets
+    `cancel_requested_at` and `rw:cancel:{id}`), answer (WAITING_FOR_USER -> QUEUED, deadline restarts), resume
+    (new run with `resumed_from_id`, own Idempotency-Key), output reuse APPROVE/REVOKE (COMPLETED only).
+  - Outbox relay (every 0.5 s, SKIP LOCKED) XADDs `{type: RUN, executionId, schema: 1}` to `rw:agent-commands`,
+    then CREATED -> QUEUED. Reconciler re-publishes QUEUED runs without an attempt after 2 min.
+  - Worker callbacks (Ch.19.4), service token issuer `agent-runtime` only: claim (201: ExecutionSpec, grant token,
+    userAnswer, resumeCheckpointOf; 409 NOT_CLAIMABLE when finished, cancelled, past deadline or already running),
+    heartbeat (renews the 60 s lease, returns cancelRequested), events (`execution.stage`, `execution.tool`),
+    tool-logs (idempotent per call id, granted tools only), usage, result. Attempt-scoped calls need the grant
+    (`X-Execution-Grant`, D21); the project comes from the grant. A stale attempt gets 409 ATTEMPT_SUPERSEDED; a
+    re-delivered result is idempotent.
+  - Result handling: output re-validated against the stored output schema and every cited chunk must belong to the
+    project (else OUTPUT error, one retry). COMPLETED stores `execution_outputs` (with a generic Markdown rendering
+    and validation report), posts the summary to the conversation and emits COMPLETED; a result after a cancel
+    request is stored but the run ends CANCELLED. Failures retry by class (TRANSIENT with ~10/40/160 s backoff and
+    jitter, honouring Retry-After; OUTPUT once; INPUT/POLICY/INTERNAL never) through delayed outbox rows.
+  - Reaper (every 5 s) abandons expired leases and re-queues or fails (WORKER_LOST). Sweeper (every 15 s): execution
+    deadline 30 min (DEADLINE_EXCEEDED), queue wait 15 min (QUEUE_EXPIRED), answer wait 7 days (WAIT_EXPIRED).
+    Each item is re-checked under its row lock, so several API instances can run the jobs.
+  - SSE (`GET /executions/{id}/events`): replays `execution_events` after `Last-Event-ID`, then follows Redis
+    pub/sub notifications (`rw:exec-events`), heartbeat comment every 15 s, authorisation re-checked every 60 s,
+    closes after a terminal status, `X-Accel-Buffering: no`, at most 5 streams per user (429 TOO_MANY_STREAMS).
+- `InternalSecurityConfig`: callers are identified by token issuer (D20): admin routes need `ci-publisher` plus
+  scope `catalog:publish`; `/internal/v1/executions/**` needs `agent-runtime`.
+- Small query services for other modules: `DocumentQueries` (statuses, usable count), `KnowledgeQueries` (chunk
+  ownership, approved findings), `ProjectService.hasResearchTopic`, `AgentCatalogService.runtimeVersion`, and the
+  pure `Prerequisites` evaluator (shared with U08).
+- `scripts/run-api.sh` exports the Core key pair (`RW_CORE_API_PRIVATE_KEY`, `RW_CORE_API_PUBLIC_KEY`).
+
+**Tests**: Java 141 (0 skipped). New: `ExecutionIntegrationTest` (12: full happy path with idempotency, relay to
+Redis, claim, grant checks, events, tool logs, usage, result, idempotent re-delivery, conversation message,
+history, reuse, SSE replay after Last-Event-ID; validation; quotas and cost cap; viewer role; transient retry with
+Retry-After then INPUT failure and resume; invalid output retried once; question and answer; cancellation queued and
+running; reaper and fencing; sweeper and reconciler; internal route identities; SSE 404 and 429 as problem JSON),
+`ConversationIntegrationTest` (3), `ExecutionStatusTest`, `RetryPolicyTest`, `PrerequisitesTest`, `GrantTokensTest`.
+The two-user isolation suite now covers the 14 new id-bearing routes. Python 61 unchanged.
+
+**Verified live** against the Compose stack with a hand-played worker: start 202; within 2 s the relay had queued it
+and `rw:agent-commands` held `type RUN, schema 1, executionId`; claim returned the spec with Literature Review's
+five granted tools and budget 250000; heartbeat, stage event, usage and COMPLETED result accepted; a browser-style
+SSE client received CREATED, QUEUED, RUNNING, the stage and COMPLETED live, then the server closed the stream; the
+agent's summary appeared in the conversation. A second run claimed by a worker that then "died" was reaped by the
+real scheduler after about 67 s (attempt ABANDONED, run QUEUED again).
+
+**Run and test**
+```bash
+source scripts/env.sh
+(cd backend/api && mvn -B clean test)
+scripts/dev-up.sh && scripts/run-api.sh    # relay, reaper and sweeper start with the API
+```
+
+**Next unit**: U07, end-to-end worker.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -339,6 +406,11 @@ scripts/run-runtime.sh                         # another terminal; http://127.0.
 | D15 | U05 | Agent outputs are requested as JSON by instruction and validated by Pydantic; native structured outputs are used only when every object in the schema is closed | Structured outputs require closed objects; forcing that would empty the free-form dicts in agent payloads. The evidence gate and schema validation are unchanged |
 | D16 | U05 | `max_tokens` sent to Anthropic is at least 16000, even when the agent's output budget is lower | Thinking tokens count against `max_tokens`; the token budget is still enforced by the engine from usage |
 | D17 | U05 | Server-side refusal fallbacks (`server-side-fallback-2026-07-01` beta) on by default for models that support them; `LLM_ANTHROPIC_FALLBACKS=false` turns them off | A refused request is retried on a fallback model instead of failing the execution with POLICY |
+| D19 | U06 | The conversations API (Ch.20.9) is built in U06 | No unit lists it, but every execution needs a conversation (`agent_executions.conversation_id` is NOT NULL) |
+| D20 | U06 | Internal callers are authorised by token issuer (each has its own key), plus scope for admin routes; U04 checked scope only | A runtime token could otherwise claim `catalog:publish`; stricter than before, no blueprint change |
+| D21 | U06 | Grant token format: ES256 JWT signed with the Core's key (`rw.core.*`), `aud=core-grant`, header `X-Execution-Grant`, valid until the attempt deadline plus 15 min | Ch.19.6 lists the claims but not the format or header; the slack lets a late result be delivered (Ch.19.7) |
+| D22 | U06 | The claim response adds `resumeCheckpointOf` | Ch.13.3 says the Core may copy the checkpoint thread on resume, but only the runtime can read `agent_rt`; the Core tells it which thread to copy (same version and input) |
+| D23 | U06 | The worker events callback accepts only `execution.stage` and `execution.tool` | Status, question and error events are written by the Core from its own state changes, so the log cannot contradict the state |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -365,6 +437,15 @@ scripts/run-runtime.sh                         # another terminal; http://127.0.
 | A19 | U05 | Model defaults: `reasoning` = claude-opus-5-5, `fast` = claude-haiku-5-5 (open decision O-1; change in `.env`). Anthropic SDK 2.17.0. |
 | A20 | U05 | Checkpoint deletion (`delete_checkpoints`) exists and is tested but is not scheduled; the retention job comes with the purge job in U21 (A12). |
 | A21 | U05 | The fake LLM gives every agent a valid but minimal output (e.g. Literature Review's matrix is empty); agent-specific fake enrichers are added in each agent's unit (U12-U20). |
+| A22 | U06 | Per-user limit counts CREATED, QUEUED, RUNNING (Ch.13.3 text); the per-conversation limit also counts WAITING_FOR_USER, so an answer always goes to the only open run of a thread. |
+| A23 | U06 | Daily cost cap: 5 USD per user per UTC day by default (`RW_DAILY_COST_CAP_MICRO_USD`; open decision O-5). The fake provider costs 0. |
+| A24 | U06 | Documents in PARTIAL count as usable for input and for READY_DOCUMENTS (some pages failed, the rest are indexed). |
+| A25 | U06 | Capability-specific prerequisites (e.g. "2 documents for literature.compare") are not enforced at start, where the capability is unknown; the recommendation engine shows them (U08). Unconditional REQUIRED ones block. |
+| A26 | U06 | A COMPLETED result stores the output, the conversation message, status and events. Findings and evidence (PROPOSED) are written from U11, when the claim-to-category mapping is decided; handoff proposals from U14. |
+| A27 | U06 | `llm_usage` has no idempotency key, so a re-sent usage batch counts twice; the runtime sends usage once per attempt (U07). |
+| A28 | U06 | SSE: 5 open streams per user (Redis counter, 2 h TTL as a crash guard); an emitter lives 30 min, then the client reconnects with Last-Event-ID. |
+| A29 | U06 | The idempotency request hash uses canonical JSON (sorted keys), so key order in the body does not matter. |
+| A30 | U06 | `POST /internal/v1/executions/{id}/knowledge/search` (Ch.19.4) arrives in U07 with the runtime's Core client; it uses the grant for scoping. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -373,7 +454,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 | Gap | Resolve in |
 |---|---|
-| No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | U06/U11 |
+| No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | U07/U11 |
 | No internal endpoints backing `pdf_reader` / `pdf_table_extractor` | U11/U13 |
 | Who writes the rolling conversation summary is unspecified | U11 |
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | U11/U12 |
@@ -381,8 +462,8 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | U08 |
-| Active quota counts CREATED/QUEUED/RUNNING; `ix_exec_active` also includes WAITING_FOR_USER | U06 |
-| Per-conversation one-active-execution limit missing from the example service | U06 |
+| Active quota counts CREATED/QUEUED/RUNNING; `ix_exec_active` also includes WAITING_FOR_USER | Decided in U06 (A22) |
+| Per-conversation one-active-execution limit missing from the example service | Done in U06 (A22) |
 | Appendix D `pom.xml` says Java 21 + Boot 4.1.3; stack says Java 25 + Boot 4.2 | Decided in U01: 25 + 4.2.0 (D7) |
 
 ## Known issues

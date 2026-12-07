@@ -138,6 +138,11 @@ public class ProjectRepository {
                 """).param("p", projectId).query(Long.class).single();
     }
 
+    public boolean researchTopicSet(UUID projectId) {
+        return jdbc.sql("SELECT coalesce(btrim(research_topic), '') <> '' FROM projects WHERE id = :p")
+                .param("p", projectId).query(Boolean.class).optional().orElse(false);
+    }
+
     /** Read-only counters across project-scoped tables (PROGRESS.md A10). */
     public ProjectCounts counts(UUID projectId) {
         return jdbc.sql("""

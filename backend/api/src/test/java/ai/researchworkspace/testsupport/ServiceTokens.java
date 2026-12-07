@@ -26,6 +26,11 @@ public final class ServiceTokens {
         return mint("ci-publisher", "ci-publisher", "catalog:publish", AUDIENCE, Instant.now(), Duration.ofMinutes(2));
     }
 
+    /** A token as the Python runtime makes it: ES256, issuer {@code agent-runtime}, 2 minutes. */
+    public static String agentRuntime() {
+        return mint("agent-runtime", "agent-runtime", "", AUDIENCE, Instant.now(), Duration.ofMinutes(2));
+    }
+
     public static String mint(String keyName, String issuer, String scope, String audience, Instant issuedAt,
                               Duration lifetime) {
         try {

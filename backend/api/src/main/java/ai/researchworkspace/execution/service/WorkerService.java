@@ -1,0 +1,372 @@
+package ai.researchworkspace.execution.service;
+
+import ai.researchworkspace.agent.domain.AgentRuntimeVersion;
+import ai.researchworkspace.agent.service.AgentCatalogService;
+import ai.researchworkspace.common.domain.ApiException;
+import ai.researchworkspace.conversation.domain.Message;
+import ai.researchworkspace.conversation.service.ConversationService;
+import ai.researchworkspace.execution.domain.Attempt;
+import ai.researchworkspace.execution.domain.Execution;
+import ai.researchworkspace.execution.domain.ExecutionErrorCodes;
+import ai.researchworkspace.execution.domain.ExecutionEvent;
+import ai.researchworkspace.execution.domain.ExecutionLimits;
+import ai.researchworkspace.execution.domain.ExecutionStatus;
+import ai.researchworkspace.execution.domain.RetryPolicy;
+import ai.researchworkspace.execution.domain.RetryPolicy.ErrorClass;
+import ai.researchworkspace.execution.repository.ExecutionRepository;
+import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
+import ai.researchworkspace.execution.domain.WorkerReports.Usage;
+import ai.researchworkspace.execution.service.GrantTokens.Grant;
+import ai.researchworkspace.knowledge.service.KnowledgeQueries;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Execution Manager, worker side: the Python → Java callbacks of blueprint Ch.19.4. The attempt number is a fencing
+ * token: callbacks for an attempt that is no longer RUNNING get 409 ATTEMPT_SUPERSEDED, except that re-delivering the
+ * result of an attempt that already ended is idempotent (Ch.13.3).
+ */
+@Service
+public class WorkerService {
+    public static final int MAX_EVENT_BYTES = 8_192;
+    public static final int MAX_BATCH = 100;
+    public static final int QUESTION_MAX = 4_000;
+    /** Grants stay valid this long past the attempt deadline, so a late result can still be delivered (Ch.19.7). */
+    static final Duration GRANT_SLACK = Duration.ofMinutes(15);
+
+    /** Claim response (Ch.19.5): the ExecutionSpec, the grant, and the user's answer when resuming from a question. */
+    public record Claim(String userAnswer, String grantToken, Map<String, Object> spec, UUID resumeCheckpointOf) {}
+
+    public record Heartbeat(boolean cancelRequested, Instant leaseExpiresAt) {}
+
+    /** Final or suspended outcome of an attempt (Ch.19.5 result body). */
+    public record Result(String status, Map<String, Object> output, Map<String, Object> question,
+                         List<String> validationNotes, Map<String, Object> contextManifest, String errorClass,
+                         String errorCode, String errorMessage, Integer retryAfterSeconds) {}
+
+    private final ExecutionRepository executions;
+    private final ExecutionLifecycle lifecycle;
+    private final ExecutionEvents events;
+    private final GrantTokens grants;
+    private final AgentCatalogService agents;
+    private final ConversationService conversations;
+    private final KnowledgeQueries knowledge;
+    private final SchemaValidator schemas;
+    private final ExecutionLimits limits;
+    private final Clock clock;
+    private final JsonMapper json;
+
+    public WorkerService(ExecutionRepository executions, ExecutionLifecycle lifecycle, ExecutionEvents events,
+                         GrantTokens grants, AgentCatalogService agents, ConversationService conversations,
+                         KnowledgeQueries knowledge, SchemaValidator schemas, ExecutionLimits limits, Clock clock,
+                         JsonMapper json) {
+        this.executions = executions;
+        this.lifecycle = lifecycle;
+        this.events = events;
+        this.grants = grants;
+        this.agents = agents;
+        this.conversations = conversations;
+        this.knowledge = knowledge;
+        this.schemas = schemas;
+        this.limits = limits;
+        this.clock = clock;
+        this.json = json;
+    }
+
+    // ---- claim ------------------------------------------------------------------------------------------------
+
+    /**
+     * Creates a RUNNING attempt with a lease and returns the spec (Ch.13.2 guard: no RUNNING attempt, not
+     * cancel-requested, deadline not passed). 409 means "finished, cancelled or owned elsewhere: acknowledge and drop".
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public Claim claim(UUID executionId, String workerId) {
+        if (workerId == null || workerId.isBlank() || workerId.length() > 100) {
+            throw ApiException.badRequest("workerId must be 1-100 characters");
+        }
+        Execution e = executions.lock(executionId).orElseThrow(() -> ApiException.notFound("Execution not found"));
+        if (e.status() == ExecutionStatus.CREATED) {
+            lifecycle.queued(e.id());   // the relay published but had not yet marked it QUEUED (Ch.19.3)
+            e = executions.lock(executionId).orElseThrow();
+        }
+        if (e.status() != ExecutionStatus.QUEUED) {
+            throw notClaimable("execution is " + e.status());
+        }
+        if (e.cancelRequested()) {
+            lifecycle.cancel(e);
+            throw notClaimable("execution was cancelled");
+        }
+        Instant now = clock.instant();
+        if (e.deadlineAt() != null && e.deadlineAt().isBefore(now)) {
+            lifecycle.fail(e, List.of(ExecutionStatus.QUEUED), ExecutionErrorCodes.DEADLINE_EXCEEDED,
+                    "The execution deadline passed before a worker started it");
+            throw notClaimable("deadline passed");
+        }
+        if (executions.hasRunningAttempt(e.id())) {
+            throw notClaimable("another attempt is running");
+        }
+        AgentRuntimeVersion version = agents.runtimeVersion(e.agentVersionId());
+        int attemptNo = executions.nextAttemptNo(e.id());
+        executions.insertAttempt(e.id(), attemptNo, workerId.strip(), limits.lease());
+        executions.markRunning(e.id());
+        lifecycle.status(e.id(), ExecutionStatus.RUNNING, Map.of("attemptNo", attemptNo));
+
+        Instant attemptDeadline = now.plusSeconds(version.timeoutSeconds());
+        if (e.deadlineAt() != null && e.deadlineAt().isBefore(attemptDeadline)) {
+            attemptDeadline = e.deadlineAt();
+        }
+        Map<String, Integer> tools = agents.effectiveTools(version.tools());
+        Map<String, Object> spec = new LinkedHashMap<>();
+        spec.put("execution_id", e.id().toString());
+        spec.put("attempt_no", attemptNo);
+        spec.put("project_id", e.projectId().toString());
+        spec.put("agent_id", e.agentId());
+        spec.put("agent_version", version.version());
+        spec.put("manifest_sha256", version.manifestSha256());
+        spec.put("input", e.input());
+        spec.put("granted_tools", tools);
+        spec.put("token_budget", version.tokenBudget());
+        spec.put("deadline_epoch_s", attemptDeadline.getEpochSecond());
+        String token = grants.issue(e.id(), attemptNo, e.projectId(), tools, attemptDeadline.plus(GRANT_SLACK));
+        String answer = e.userResponse() == null ? null : (String) e.userResponse().get("answer");
+        return new Claim(answer, token, spec, resumeSource(e, attemptNo));
+    }
+
+    /**
+     * On the first attempt of a resumed run, the worker may copy the source's checkpoint thread if the agent version
+     * and input are unchanged (Ch.13.3); otherwise the run starts fresh.
+     */
+    private UUID resumeSource(Execution e, int attemptNo) {
+        if (e.resumedFromId() == null || attemptNo != 1) {
+            return null;
+        }
+        return executions.find(e.resumedFromId())
+                .filter(s -> s.agentVersionId().equals(e.agentVersionId()) && Objects.equals(s.input(), e.input()))
+                .map(Execution::id).orElse(null);
+    }
+
+    // ---- attempt-scoped callbacks -----------------------------------------------------------------------------
+
+    /** Renews the lease and reports whether cancellation was requested (Ch.13.3, Ch.19.4). */
+    @Transactional
+    public Heartbeat heartbeat(String grantToken, UUID executionId, int attemptNo) {
+        Grant g = grant(grantToken, executionId, attemptNo);
+        Instant lease = executions.renewLease(executionId, attemptNo, limits.lease())
+                .orElseThrow(WorkerService::superseded);
+        Execution e = executions.find(g.executionId()).orElseThrow();
+        return new Heartbeat(e.cancelRequested(), lease);
+    }
+
+    /** Progress event from the worker: a named stage or a tool start/finish (name and outcome only, Ch.20.12). */
+    @Transactional
+    public int event(String grantToken, UUID executionId, int attemptNo, String type, Map<String, Object> data) {
+        grant(grantToken, executionId, attemptNo);
+        if (!ExecutionEvent.WORKER_TYPES.contains(type)) {
+            throw ApiException.badRequest("type must be one of " + ExecutionEvent.WORKER_TYPES);
+        }
+        Map<String, Object> payload = data == null ? Map.of() : data;
+        if (json.writeValueAsBytes(payload).length > MAX_EVENT_BYTES) {
+            throw ApiException.badRequest("event data is larger than " + MAX_EVENT_BYTES + " bytes");
+        }
+        executions.lock(executionId).orElseThrow();
+        requireRunning(executionId, attemptNo);
+        return events.append(executionId, type, payload);
+    }
+
+    /** Tool log batch (Ch.16.5); idempotent per call id. Only tools in the grant may appear. */
+    @Transactional
+    public void toolLogs(String grantToken, UUID executionId, int attemptNo, List<ToolLog> logs) {
+        Grant g = grant(grantToken, executionId, attemptNo);
+        batch(logs);
+        requireAttempt(executionId, attemptNo);
+        for (ToolLog l : logs) {
+            if (!g.tools().containsKey(l.toolId())) {
+                throw ApiException.badRequest("tool not granted to this attempt: " + l.toolId());
+            }
+        }
+        executions.insertToolLogs(executionId, attemptNo, logs);
+    }
+
+    /** Token usage batch, charged to the user who started the execution (cost cap, Ch.26). */
+    @Transactional
+    public void usage(String grantToken, UUID executionId, int attemptNo, List<Usage> usage) {
+        grant(grantToken, executionId, attemptNo);
+        batch(usage);
+        requireAttempt(executionId, attemptNo);
+        Execution e = executions.find(executionId).orElseThrow();
+        executions.insertUsage(executionId, e.requestedBy(), usage);
+    }
+
+    /**
+     * Final or suspended outcome (Ch.13.1 steps 12-15, Ch.11.11 "Result persistence"). The output is re-validated
+     * against the stored schema and every cited chunk must belong to the project; an invalid output counts as an
+     * OUTPUT error (one retry). Returns the execution status afterwards.
+     */
+    @Transactional
+    public ExecutionStatus result(String grantToken, UUID executionId, int attemptNo, Result r) {
+        Grant g = grant(grantToken, executionId, attemptNo);
+        Execution e = executions.lock(executionId).orElseThrow(() -> ApiException.notFound("Execution not found"));
+        Attempt a = executions.attempt(executionId, attemptNo).orElseThrow(() -> ApiException.notFound("No such attempt"));
+        if (a.status() != Attempt.Status.RUNNING) {
+            if (a.status() == Attempt.Status.ABANDONED) {
+                throw superseded();
+            }
+            return e.status();   // the same result delivered twice
+        }
+        if (e.status() != ExecutionStatus.RUNNING) {
+            throw superseded();
+        }
+        String status = r.status() == null ? "" : r.status();
+        return switch (status) {
+            case "COMPLETED" -> completed(e, g, attemptNo, r);
+            case "WAITING_FOR_USER" -> waiting(e, attemptNo, r);
+            case "CANCELLED" -> {
+                executions.finishAttempt(e.id(), attemptNo, Attempt.Status.CANCELLED, null, "CANCELLED", null);
+                lifecycle.cancel(e);
+                yield ExecutionStatus.CANCELLED;
+            }
+            case "FAILED" -> {
+                ErrorClass cls = RetryPolicy.parse(r.errorClass());
+                String code = r.errorCode() == null ? "UNSPECIFIED" : r.errorCode();
+                executions.finishAttempt(e.id(), attemptNo, Attempt.Status.FAILED, cls.name(), code,
+                        r.errorMessage() == null ? null : Map.of("message", r.errorMessage()));
+                Duration retryAfter = r.retryAfterSeconds() == null ? null : Duration.ofSeconds(r.retryAfterSeconds());
+                yield lifecycle.afterFailedAttempt(e, cls, code, readable(r.errorMessage(), code), retryAfter,
+                        cls == ErrorClass.OUTPUT);
+            }
+            default -> throw ApiException.badRequest(
+                    "status must be COMPLETED, WAITING_FOR_USER, FAILED or CANCELLED");
+        };
+    }
+
+    private ExecutionStatus completed(Execution e, Grant g, int attemptNo, Result r) {
+        AgentRuntimeVersion version = agents.runtimeVersion(e.agentVersionId());
+        Map<String, Object> output = r.output() == null ? Map.of() : r.output();
+        List<String> problems = new ArrayList<>(
+                schemas.validate(version.versionId() + ":output", version.outputSchema(), output));
+        if (problems.isEmpty()) {
+            Set<UUID> cited = citedChunks(output, problems);
+            Set<UUID> known = knowledge.chunksInProject(g.projectId(), cited);
+            cited.stream().filter(c -> !known.contains(c))
+                    .forEach(c -> problems.add("evidence cites a chunk outside this project: " + c));
+        }
+        if (!problems.isEmpty()) {
+            executions.finishAttempt(e.id(), attemptNo, Attempt.Status.FAILED, ErrorClass.OUTPUT.name(),
+                    ExecutionErrorCodes.OUTPUT_INVALID, Map.of("problems", problems));
+            return lifecycle.afterFailedAttempt(e, ErrorClass.OUTPUT, ExecutionErrorCodes.OUTPUT_INVALID,
+                    "The agent's output did not pass validation", null, true);
+        }
+        Map<String, Object> report = new LinkedHashMap<>();
+        report.put("valid", true);
+        report.put("notes", r.validationNotes() == null ? List.of() : r.validationNotes());
+        report.put("attemptNo", attemptNo);
+        UUID outputId = executions.insertOutput(e.projectId(), e.id(), version.outputSchemaId(), output,
+                OutputRenderer.markdown(output), report);
+        executions.finishAttempt(e.id(), attemptNo, Attempt.Status.SUCCEEDED, null, null, null);
+        if (e.cancelRequested()) {
+            // Stored and viewable, but CANCELLED, so it cannot be approved for reuse (Ch.13.3).
+            lifecycle.cancel(e);
+            return ExecutionStatus.CANCELLED;
+        }
+        executions.complete(e.id(), r.contextManifest());
+        String summary = output.get("summary") instanceof String s && !s.isBlank() ? s : "The run completed.";
+        conversations.appendFromExecution(e.projectId(), e.conversationId(), Message.AuthorType.AGENT, summary, e.id());
+        lifecycle.status(e.id(), ExecutionStatus.COMPLETED, Map.of("outputId", outputId.toString()));
+        return ExecutionStatus.COMPLETED;
+    }
+
+    private ExecutionStatus waiting(Execution e, int attemptNo, Result r) {
+        Object q = r.question() == null ? null : r.question().get("question");
+        String question = q == null ? "" : q.toString().strip();
+        if (question.isEmpty() || question.length() > QUESTION_MAX) {
+            throw ApiException.badRequest("question.question must be 1-" + QUESTION_MAX + " characters");
+        }
+        if (e.cancelRequested()) {
+            executions.finishAttempt(e.id(), attemptNo, Attempt.Status.CANCELLED, null, "CANCELLED", null);
+            lifecycle.cancel(e);
+            return ExecutionStatus.CANCELLED;
+        }
+        executions.finishAttempt(e.id(), attemptNo, Attempt.Status.SUSPENDED, null, null, null);
+        executions.markWaiting(e.id(), Map.of("question", question), limits.waitForUser());
+        events.append(e.id(), ExecutionEvent.QUESTION, Map.of("question", question));
+        lifecycle.status(e.id(), ExecutionStatus.WAITING_FOR_USER, Map.of());
+        return ExecutionStatus.WAITING_FOR_USER;
+    }
+
+    /** Chunk ids cited as evidence by claims (AgentOutput.claims[].evidence[].chunk_id). */
+    private static Set<UUID> citedChunks(Map<String, Object> output, List<String> problems) {
+        Set<UUID> ids = new LinkedHashSet<>();
+        if (output.get("claims") instanceof List<?> claims) {
+            for (Object c : claims) {
+                if (c instanceof Map<?, ?> claim && claim.get("evidence") instanceof List<?> evidence) {
+                    for (Object ev : evidence) {
+                        if (ev instanceof Map<?, ?> ref && ref.get("chunk_id") != null) {
+                            try {
+                                ids.add(UUID.fromString(ref.get("chunk_id").toString()));
+                            } catch (IllegalArgumentException x) {
+                                problems.add("evidence chunk_id is not a UUID: " + ref.get("chunk_id"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ids;
+    }
+
+    // ---- helpers ----------------------------------------------------------------------------------------------
+
+    private Grant grant(String token, UUID executionId, int attemptNo) {
+        Grant g = grants.verify(token, executionId, attemptNo);
+        Execution e = executions.find(executionId).orElseThrow(() -> ApiException.notFound("Execution not found"));
+        if (!e.projectId().equals(g.projectId())) {
+            throw new ApiException(403, ExecutionErrorCodes.GRANT_INVALID, "grant project mismatch");
+        }
+        return g;
+    }
+
+    private void requireAttempt(UUID executionId, int attemptNo) {
+        executions.attempt(executionId, attemptNo).orElseThrow(() -> ApiException.notFound("No such attempt"));
+    }
+
+    private void requireRunning(UUID executionId, int attemptNo) {
+        Attempt a = executions.attempt(executionId, attemptNo)
+                .orElseThrow(() -> ApiException.notFound("No such attempt"));
+        if (a.status() != Attempt.Status.RUNNING) {
+            throw superseded();
+        }
+    }
+
+    private static void batch(List<?> items) {
+        if (items == null || items.isEmpty() || items.size() > MAX_BATCH) {
+            throw ApiException.badRequest("items must hold 1-" + MAX_BATCH + " entries");
+        }
+    }
+
+    private static String readable(String message, String code) {
+        if (message == null || message.isBlank()) {
+            return code;
+        }
+        return message.length() > 500 ? message.substring(0, 500) : message;
+    }
+
+    private static ApiException notClaimable(String why) {
+        return ApiException.conflict(ExecutionErrorCodes.NOT_CLAIMABLE, "Not claimable: " + why);
+    }
+
+    private static ApiException superseded() {
+        return ApiException.conflict(ExecutionErrorCodes.ATTEMPT_SUPERSEDED, "This attempt is no longer current");
+    }
+}

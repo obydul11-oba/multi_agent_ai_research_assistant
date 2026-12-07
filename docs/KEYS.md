@@ -10,6 +10,9 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `API_PORT` | No (default 8080) | U01 | — |
 | `SESSION_COOKIE_SECURE` | No (default `true`) | U02 | Keep `true`. Browsers accept Secure cookies on http://localhost; set `false` only for another plain-HTTP dev host. |
 | `RW_CI_PUBLISHER_PUBLIC_KEY`, `RW_AGENT_RUNTIME_PUBLIC_KEY` | Yes for `/internal/**` | U04 | ES256 public keys (PEM) of the CI publisher and the agent runtime. Locally: `scripts/gen-dev-keys.sh` writes key pairs to `.secrets/` (git-ignored) and `scripts/run-api.sh` exports the public halves. Production: from a secret manager. Blank = that service is refused. |
+| `RW_CORE_API_PRIVATE_KEY`, `RW_CORE_API_PUBLIC_KEY` | Yes for more than one API instance | U06 | The Core's own ES256 key pair (PEM): signs execution grant tokens, and from U08 the service tokens it sends to the runtime. Locally `gen-dev-keys.sh` writes the `core-api` pair and `scripts/run-api.sh` exports both. Blank = a throw-away pair per start (one instance only; grants die with a restart). Production: secret manager. |
+| `RW_DAILY_COST_CAP_MICRO_USD` | No (5000000 = 5 USD) | U06 | Model spending per user per UTC day before new runs get 429 COST_CAP. |
+| `RW_EXECUTION_SCHEDULING` | No (`true`) | U06 | Runs the outbox relay, lease reaper, deadline sweeper and reconciler in this API instance. |
 | `API_URL` | No (default http://localhost:8080) | U04 | Target of `scripts/publish-catalog.sh`. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PORT` | Yes (any local value) | U00 | Choose locally; SeaweedFS is configured from these at start. |
 | `CORE_API_PUBLIC_KEY` | Yes for runtime `/internal/**` | U05 | ES256 public key the runtime uses to verify Core service tokens. Locally `gen-dev-keys.sh` writes the `core-api` pair to `.secrets/` and `scripts/run-runtime.sh` exports the public half. Blank = every call refused. |
@@ -27,5 +30,5 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `CROSSREF_MAILTO` | Recommended | U12 | Your contact email; puts requests in Crossref's "polite" pool. No signup. |
 | `SEMANTIC_SCHOLAR_API_KEY` | Optional | U12 | Request at semanticscholar.org/product/api. The adapter is off when blank. |
 
-Later units add more service-to-service secrets (e.g. the runtime's signing key for Core calls in U06); they will be
-listed here when introduced.
+Later units add more service-to-service settings (e.g. the runtime's Core URL in U07); they will be listed here
+when introduced.

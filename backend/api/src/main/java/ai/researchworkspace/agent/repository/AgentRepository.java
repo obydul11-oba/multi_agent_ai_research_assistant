@@ -1,6 +1,7 @@
 package ai.researchworkspace.agent.repository;
 
 import ai.researchworkspace.agent.domain.AgentManifest;
+import ai.researchworkspace.agent.domain.AgentRuntimeVersion;
 import ai.researchworkspace.agent.domain.AgentView;
 import java.sql.Array;
 import java.sql.ResultSet;
@@ -118,6 +119,26 @@ public class AgentRepository {
                 WHERE a.enabled AND v.status = 'PUBLISHED'
                 ORDER BY a.id
                 """).query(this::view).list();
+    }
+
+    /** A version by id, whatever its agent's current version or enablement (running executions keep theirs). */
+    public Optional<AgentRuntimeVersion> runtimeVersion(UUID versionId) {
+        return jdbc.sql("""
+                SELECT v.agent_id, v.version, v.id, v.manifest_sha256, v.input_schema, v.output_schema,
+                       v.execution_config, v.prerequisites,
+                       (SELECT coalesce(jsonb_object_agg(t.tool_id, t.max_calls), '{}'::jsonb)
+                        FROM agent_tools t WHERE t.agent_version_id = v.id) AS tools
+                FROM agent_versions v WHERE v.id = :v
+                """).param("v", versionId)
+                .query((rs, i) -> new AgentRuntimeVersion(
+                        rs.getString("agent_id"), rs.getString("version"), rs.getObject("id", UUID.class),
+                        rs.getString("manifest_sha256"),
+                        json.readValue(rs.getString("input_schema"), MAP),
+                        json.readValue(rs.getString("output_schema"), MAP),
+                        json.readValue(rs.getString("execution_config"), MAP),
+                        json.readValue(rs.getString("tools"), INT_MAP),
+                        json.readValue(rs.getString("prerequisites"), LIST)))
+                .optional();
     }
 
     private AgentView view(ResultSet rs, int row) throws SQLException {
