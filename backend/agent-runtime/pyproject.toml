@@ -15,6 +15,7 @@ dependencies = [
     "uvicorn[standard]>=0.56.0",
     "anthropic>=1",
     "pydantic-settings>=2.16.4",
+    "redis>=6",
 ]
 
 [dependency-groups]
@@ -22,7 +23,7 @@ dev = [
     "import-linter>=2.17",
     "pytest>=8.3",
     "pytest-asyncio>=1.5.0",
-    "testcontainers[postgres]>=4.15.0",
+    "testcontainers[postgres,redis]>=4.15.0",
 ]
 
 [tool.pytest.ini_options]
@@ -48,10 +49,10 @@ name = "Three layers: presentation -> business -> data"
 type = "layers"
 layers = [
     "agent_runtime.api | agent_runtime.catalog.publish",   # presentation: HTTP API, publisher CLI
-    "agent_runtime.orchestrator",                          # business: engine, bootstrap, checkpoints
+    "agent_runtime.orchestrator",                          # business: engine, worker, bootstrap, checkpoints
     "agent_runtime.catalog.manifests",                     # business: manifest loading and validation
     "agent_runtime.agents : agent_runtime.registry : agent_runtime.tools",  # business: agents, registries, tools
-    "agent_runtime.llm",                                   # data: provider clients
+    "agent_runtime.llm : agent_runtime.core : agent_runtime.queue",  # data: LLM providers, Core API, Redis stream
     "agent_runtime.schemas : agent_runtime.errors",        # shared contracts
 ]
 
@@ -59,8 +60,8 @@ layers = [
 name = "Agents get no network clients, credentials or database handles (Ch.6.2 Layer 4)"
 type = "forbidden"
 source_modules = ["agent_runtime.agents"]
-forbidden_modules = ["httpx", "httpx2", "anthropic", "psycopg", "psycopg_pool", "agent_runtime.llm",
-                     "agent_runtime.settings"]
+forbidden_modules = ["httpx", "httpx2", "anthropic", "psycopg", "psycopg_pool", "redis", "agent_runtime.llm",
+                     "agent_runtime.core", "agent_runtime.queue", "agent_runtime.settings"]
 
 [[tool.importlinter.contracts]]
 name = "Only the orchestrator imports LangGraph (ADR-003: keep it behind the ExecutionEngine)"

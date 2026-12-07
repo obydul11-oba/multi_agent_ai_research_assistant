@@ -28,6 +28,19 @@ class Settings(BaseSettings):
     # ---- Service identity (Ch.19.6) ----
     core_api_public_key: str | None = None                     # verifies Core -> runtime calls (iss core-api)
     runtime_service_audience: str = "agent-runtime"
+    agent_runtime_private_key: str | None = None               # signs runtime -> Core calls (iss agent-runtime)
+
+    # ---- Worker (Ch.11.10, Ch.13.3, Ch.19.7) ----
+    core_api_url: str = "http://localhost:8080"
+    redis_url: str = "redis://localhost:6379/0"
+    worker_id: str | None = None                               # default: <hostname>-<pid>
+    worker_concurrency: int = Field(default=4, ge=1, le=32)    # Ch.13.3 "Per worker process: 4"
+    worker_heartbeat_s: float = Field(default=15.0, gt=0)      # leases last 60 s, renewed every 15 s
+    worker_result_retry_s: float = Field(default=600.0, gt=0)  # Ch.19.7 "retry ... for up to 10 minutes"
+    worker_reclaim_idle_s: float = Field(default=120.0, gt=0)  # XAUTOCLAIM entries idle this long
+    command_stream: str = "rw:agent-commands"
+    command_group: str = "agent-workers"
+    dead_letter_stream: str = "rw:agent-commands:dead"
 
     def model_for(self, alias: str) -> str:
         return {"fast": self.llm_model_fast, "reasoning": self.llm_model_reasoning}[alias]

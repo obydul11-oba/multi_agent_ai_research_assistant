@@ -4,6 +4,7 @@ import ai.researchworkspace.execution.domain.ExecutionStatus;
 import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
 import ai.researchworkspace.execution.domain.WorkerReports.Usage;
 import ai.researchworkspace.execution.service.WorkerService;
+import ai.researchworkspace.knowledge.domain.Passage;
 import ai.researchworkspace.execution.service.WorkerService.Claim;
 import ai.researchworkspace.execution.service.WorkerService.Heartbeat;
 import ai.researchworkspace.execution.service.WorkerService.Result;
@@ -82,6 +83,19 @@ class InternalExecutionController {
 
     record ResultResponse(String status) {}
 
+    record SearchRequest(@NotEmpty List<String> queries, Integer limit, List<List<Double>> embeddings,
+                         String embeddingModel) {}
+
+    /** Field names match the runtime's {@code Passage} model (snake_case, Ch.20.1). */
+    record PassageView(String chunk_id, String document_id, String title, int page_start, String section, String text) {
+        static PassageView of(Passage p) {
+            return new PassageView(p.chunkId().toString(), p.documentId().toString(), p.title(), p.pageStart(),
+                    p.section(), p.text());
+        }
+    }
+
+    record SearchResponse(List<PassageView> passages) {}
+
     private final WorkerService worker;
 
     InternalExecutionController(WorkerService worker) {
@@ -91,6 +105,14 @@ class InternalExecutionController {
     @PostMapping("/attempts")
     ResponseEntity<ClaimResponse> claim(@PathVariable UUID executionId, @Valid @RequestBody ClaimRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ClaimResponse.of(worker.claim(executionId, body.workerId())));
+    }
+
+    @PostMapping("/knowledge/search")
+    SearchResponse search(@PathVariable UUID executionId,
+                          @RequestHeader(name = GRANT_HEADER, required = false) String grant,
+                          @Valid @RequestBody SearchRequest body) {
+        return new SearchResponse(worker.searchKnowledge(grant, executionId, body.queries(), body.limit(),
+                body.embeddings(), body.embeddingModel()).stream().map(PassageView::of).toList());
     }
 
     @PostMapping("/attempts/{attemptNo}/heartbeat")

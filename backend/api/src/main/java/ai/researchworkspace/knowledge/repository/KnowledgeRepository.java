@@ -1,6 +1,8 @@
 package ai.researchworkspace.knowledge.repository;
 
+import ai.researchworkspace.knowledge.domain.Passage;
 import java.util.Collection;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -28,5 +30,64 @@ public class KnowledgeRepository {
         }
         return new HashSet<>(jdbc.sql("SELECT id FROM document_chunks WHERE project_id = :p AND id = ANY(:ids)")
                 .param("p", projectId).param("ids", chunkIds.toArray(UUID[]::new)).query(UUID.class).list());
+    }
+
+    /**
+     * Hybrid search over the active chunks of usable, current document versions in one project (blueprint Ch.15.9):
+     * lexical ranking, plus vector ranking when a query embedding is given, fused by reciprocal rank. Lexical matching
+     * is any-term (OR) so that a natural-language question still finds passages (deviation D24).
+     *
+     * @param documentIds restrict to these documents, or null for the whole project
+     * @param embedding   pgvector literal such as {@code [0.1,...]}, or null for lexical only
+     */
+    public List<Passage> search(UUID projectId, Collection<UUID> documentIds, String query, String embedding,
+                                String embeddingModel, int limit) {
+        String docFilter = documentIds == null ? "" : " AND d.id = ANY(:docs)";
+        String semantic = embedding == null ? "SELECT NULL::uuid AS id, NULL::bigint AS r WHERE false" : """
+                SELECT id, row_number() OVER (ORDER BY dist, id) AS r FROM (
+                  SELECT c.id, e.embedding <=> cast(:embedding AS vector) AS dist
+                  FROM chunk_embeddings e
+                  JOIN scope c ON c.id = e.chunk_id
+                  WHERE e.project_id = :p AND e.embedding_model = :model
+                  ORDER BY e.embedding <=> cast(:embedding AS vector) LIMIT 50
+                ) s""";
+        String sql = """
+                WITH scope AS (
+                  SELECT c.id, c.tsv, c.content, c.page_start, c.section_path, d.id AS document_id, d.filename
+                  FROM document_chunks c
+                  JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = :p
+                  JOIN documents d ON d.id = v.document_id AND d.project_id = :p AND d.current_version_id = v.id
+                  WHERE c.project_id = :p AND c.active AND d.deleted_at IS NULL AND d.status IN ('READY','PARTIAL')
+                  %s
+                ), terms AS (
+                  SELECT (SELECT string_agg(quote_literal(l), ' | ')
+                          FROM unnest(tsvector_to_array(to_tsvector('english', :query))) l) AS t
+                ), q AS (
+                  SELECT CASE WHEN t IS NULL THEN NULL ELSE t::tsquery END AS q FROM terms
+                ), lexical AS (
+                  SELECT s.id, row_number() OVER (ORDER BY ts_rank_cd(s.tsv, q.q) DESC, s.id) AS r
+                  FROM scope s, q WHERE q.q IS NOT NULL AND s.tsv @@ q.q
+                  ORDER BY r LIMIT 50
+                ), semantic AS (
+                  %s
+                ), fused AS (
+                  SELECT id, sum(1.0 / (60 + r)) AS rrf
+                  FROM (SELECT * FROM lexical UNION ALL SELECT * FROM semantic) u GROUP BY id
+                )
+                SELECT s.id, s.document_id, s.filename, s.page_start, s.section_path, s.content, f.rrf
+                FROM fused f JOIN scope s ON s.id = f.id
+                ORDER BY f.rrf DESC, s.id
+                LIMIT :limit
+                """.formatted(docFilter, semantic);
+        var spec = jdbc.sql(sql).param("p", projectId).param("query", query).param("limit", limit);
+        if (documentIds != null) {
+            spec = spec.param("docs", documentIds.toArray(UUID[]::new));
+        }
+        if (embedding != null) {
+            spec = spec.param("embedding", embedding).param("model", embeddingModel);
+        }
+        return spec.query((rs, i) -> new Passage(rs.getObject("id", UUID.class),
+                rs.getObject("document_id", UUID.class), rs.getString("filename"), rs.getInt("page_start"),
+                rs.getString("section_path"), rs.getString("content"), rs.getDouble("rrf"))).list();
     }
 }

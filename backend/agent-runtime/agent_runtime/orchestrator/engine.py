@@ -5,7 +5,8 @@ checkpoint (retry after a failure), or resumes from a user answer (WAITING_FOR_U
 
 Additions to the tested code, both additive:
 - an assistant message keeps the provider's native content (``raw_content``) so it can be sent back unchanged;
-- ``usage_log`` receives one record per LLM call for ``llm_usage`` accounting (Ch.13.1 step 8).
+- ``usage_log`` receives one record per LLM call for ``llm_usage`` accounting (Ch.13.1 step 8);
+- a completed result also lists the chunk ids given to the model (``context_chunk_ids``, the context manifest).
 The entailment verification node (Ch.24) is added in Phase 5 (U11), between validate and the end.
 """
 import json
@@ -172,4 +173,5 @@ class ExecutionEngine:
         if result.get("__interrupt__"):
             return {"status": "WAITING_FOR_USER", "question": result["__interrupt__"][0].value}
         return {"status": "COMPLETED", "output": result["output"],
-                "validation_notes": result["notes"], "tokens": result["tokens"]}
+                "validation_notes": result["notes"], "tokens": result["tokens"],
+                "context_chunk_ids": [p["chunk_id"] for p in result.get("passages", [])]}

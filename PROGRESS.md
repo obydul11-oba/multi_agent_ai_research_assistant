@@ -14,7 +14,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U04 | Agent registry and tool catalog | DONE |
 | U05 | Python runtime foundation | DONE |
 | U06 | Execution backend | DONE |
-| U07 | End-to-end worker | TODO |
+| U07 | End-to-end worker | DONE |
 | U08 | Recommendation engine | TODO |
 | U09 | Documents and storage | TODO |
 | U10 | Ingestion pipeline | TODO |
@@ -30,8 +30,8 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 141 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 61 passed (`cd backend/agent-runtime && uv run pytest`);
+**Test suites (2026-12-08, Docker available):** Java 142 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 90 passed (`cd backend/agent-runtime && uv run pytest`);
 `uv run lint-imports`: 3 contracts kept.
 
 ## U00: Environment and repository bootstrap
@@ -385,6 +385,69 @@ scripts/dev-up.sh && scripts/run-api.sh    # relay, reaper and sweeper start wit
 
 **Next unit**: U07, end-to-end worker.
 
+## U07: End-to-end worker
+
+**Built** (blueprint Ch.11.10, Ch.13.3, Ch.19.1-19.7, Ch.27 Workflows C, F, G)
+- Core: `POST /internal/v1/executions/{id}/knowledge/search` (Ch.19.4). Needs the grant of a RUNNING attempt; the
+  project comes from the grant and the document scope from the execution's input (`document_ids` / `document_id`).
+  1-5 queries of at most 1000 characters, limit 1-50 (default 20), optional 1024-d query embeddings. Hybrid search
+  over active chunks of the current version of READY/PARTIAL, non-deleted documents: lexical (D24) plus pgvector when
+  embeddings are sent, fused by RRF per query and across queries. Returns the runtime's `Passage` shape.
+- Runtime data layer:
+  - `core/client.py` `CoreClient`: claim, heartbeat, events, tool logs, usage, knowledge search, result. A fresh ES256
+    service token (`iss=agent-runtime`) per call, the grant on attempt calls; 409 -> `Superseded`; network errors and
+    5xx -> `CoreUnavailable`; the result is retried with jittered exponential backoff for up to 10 minutes.
+    `service_token.py` moved here from `catalog` (which re-exports it for the publisher).
+  - `queue/commands.py` `CommandQueue`: consumer group `agent-workers` on `rw:agent-commands` (created if missing),
+    XREADGROUP, XAUTOCLAIM of entries idle 120 s, `touch` (XCLAIM JUSTID) so a long run's own message is not taken
+    over, XACK, dead letter to `rw:agent-commands:dead`, the `rw:cancel:{id}` flag.
+- Runtime business layer, `orchestrator/worker.py` (`python -m agent_runtime.orchestrator.worker`):
+  - Loop with 4 concurrent runs (Ch.13.3), reclaim every 30 s, graceful SIGTERM (stop reading, 30 s to finish,
+    the rest stays pending and is reclaimed).
+  - Per message: unsupported schema/type -> dead letter; claim 409/404 -> ack; Core down -> leave pending; a
+    4xx on claim -> dead letter. Resumed executions copy the source thread first (`acopy_thread` in PostgreSQL, a
+    latest-checkpoint copy for other savers), only into an empty thread. Attempt > 1 emits stage `retrying`.
+  - The engine runs under `asyncio.timeout` until the attempt deadline; a heartbeat task every 15 s renews the
+    lease, touches the stream message and flushes buffered tool logs and usage. Heartbeat `cancelRequested` or the
+    Redis flag stops the run (CANCELLED); a 409 anywhere stops it and nothing is delivered (superseded).
+  - Outcome classification (Ch.27.8): `AgentError` keeps its class and code; timeout -> POLICY DEADLINE_EXCEEDED;
+    any other exception -> INTERNAL UNHANDLED. COMPLETED carries the output, validation notes, tokens and the
+    context manifest `{chunkIds}` (the engine now returns the retrieved chunk ids). The message is acknowledged
+    only after the Core accepted the result.
+- `ExecutionEngine.run` additionally returns `context_chunk_ids`. Import contracts: `core` and `queue` are data
+  layer next to `llm`; agents may not import them or `redis`.
+- `scripts/run-worker.sh`; `scripts/smoke-e2e-worker.py` (live Workflow C check).
+
+**Tests**: Java 142 (0 skipped); new `knowledgeSearchIsScopedToTheGrantProjectAndTheExecutionsDocuments`.
+Python 90 (was 61): `test_worker.py` (18: complete with context manifest and usage; claim 409; Core down at claim;
+dead letter; NO_CONTEXT; transient failure then retry from the checkpoint without re-retrieval; deadline; cancel by
+heartbeat; cancel flag; superseded; heartbeat renews the message; unhandled error; unpublished agent version;
+question then answer; resumed execution from the failed run's checkpoint; result not accepted stays pending; the
+read loop), `test_core_client.py` (8), `test_queue_redis.py` (2, Redis 8 container: group, read, ack, dead letter,
+cancel flag, takeover except touched messages), and a PostgreSQL resume-copy test in `test_checkpoint_postgres.py`.
+
+**Verified live** (Compose stack, `run-api.sh`, catalog activated, `run-worker.sh`, fake LLM):
+`smoke-e2e-worker.py` passed 12/12: start 202 -> SSE CREATED, QUEUED, RUNNING, stages `retrieving_context`,
+`reasoning`, COMPLETED in 0.3 s; a SUPPORTED claim citing a seeded chunk; Markdown rendering stored; context
+manifest stored; `llm_usage` row; 5 checkpoints in `agent_rt`; the agent message in the conversation. Started with
+no worker running, the run waited QUEUED and completed 8 s later when a worker came up. SIGTERM stopped the worker
+cleanly. A leftover QUEUED run from the U06 check (no documents) was picked up and ended FAILED INPUT/NO_CONTEXT
+with no retry.
+
+**Run and test**
+```bash
+source scripts/env.sh
+scripts/dev-up.sh
+scripts/run-api.sh                          # terminal 1
+scripts/publish-catalog.sh --activate       # once
+scripts/run-worker.sh                       # terminal 2
+scripts/smoke-e2e-worker.py                 # terminal 3: live Workflow C
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+(cd backend/api && mvn -B clean test)
+```
+
+**Next unit**: U08, recommendation engine.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -411,6 +474,8 @@ scripts/dev-up.sh && scripts/run-api.sh    # relay, reaper and sweeper start wit
 | D21 | U06 | Grant token format: ES256 JWT signed with the Core's key (`rw.core.*`), `aud=core-grant`, header `X-Execution-Grant`, valid until the attempt deadline plus 15 min | Ch.19.6 lists the claims but not the format or header; the slack lets a late result be delivered (Ch.19.7) |
 | D22 | U06 | The claim response adds `resumeCheckpointOf` | Ch.13.3 says the Core may copy the checkpoint thread on resume, but only the runtime can read `agent_rt`; the Core tells it which thread to copy (same version and input) |
 | D23 | U06 | The worker events callback accepts only `execution.stage` and `execution.tool` | Status, question and error events are written by the Core from its own state changes, so the log cannot contradict the state |
+| D24 | U07 | Lexical knowledge search matches ANY query term (OR of the stemmed terms, ranked by `ts_rank_cd`), not all of them (`plainto_tsquery`) | Agent questions are long sentences; AND semantics found nothing for most of them. Ranking and RRF keep the best matches first |
+| D25 | U07 | Tool-call logs for tools outside the grant (always DENIED) are logged by the worker but not sent to the Core | The Core stores only calls to granted tools (U06); the call never ran |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -445,7 +510,11 @@ scripts/dev-up.sh && scripts/run-api.sh    # relay, reaper and sweeper start wit
 | A27 | U06 | `llm_usage` has no idempotency key, so a re-sent usage batch counts twice; the runtime sends usage once per attempt (U07). |
 | A28 | U06 | SSE: 5 open streams per user (Redis counter, 2 h TTL as a crash guard); an emitter lives 30 min, then the client reconnects with Last-Event-ID. |
 | A29 | U06 | The idempotency request hash uses canonical JSON (sorted keys), so key order in the body does not matter. |
-| A30 | U06 | `POST /internal/v1/executions/{id}/knowledge/search` (Ch.19.4) arrives in U07 with the runtime's Core client; it uses the grant for scoping. |
+| A30 | U06 | `POST /internal/v1/executions/{id}/knowledge/search` (Ch.19.4) arrives in U07 with the runtime's Core client; it uses the grant for scoping. Done in U07. |
+| A31 | U07 | The worker's context is the retrieved passages only. The Context Manager's project header, visible notes, approved findings and conversation summary (Ch.11.5) need Core endpoints that arrive with U11 (see gaps). |
+| A32 | U07 | Usage and tool logs are flushed with each heartbeat and before the result. If a flush fails they are kept and sent again; a request that succeeded but whose reply was lost can therefore count usage twice (A27). |
+| A33 | U07 | A 4xx on claim or result (a bug, not a transient fault) is not retried: claim -> dead letter; result -> acknowledged and left to the Core's sweeper. |
+| A34 | U07 | Worker settings: concurrency 4, heartbeat 15 s, result retry window 10 min, reclaim after 120 s idle (`WORKER_*`). The worker id defaults to `<hostname>-<pid>`, so a restarted worker is a new consumer and takes over its old entries by XAUTOCLAIM. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -454,7 +523,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 | Gap | Resolve in |
 |---|---|
-| No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | U07/U11 |
+| No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | U11 (U07 uses retrieved passages only, A31) |
 | No internal endpoints backing `pdf_reader` / `pdf_table_extractor` | U11/U13 |
 | Who writes the rolling conversation summary is unspecified | U11 |
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | U11/U12 |

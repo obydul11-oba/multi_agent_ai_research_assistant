@@ -453,6 +453,40 @@ class ExecutionIntegrationTest {
     }
 
     @Test
+    void knowledgeSearchIsScopedToTheGrantProjectAndTheExecutionsDocuments() throws Exception {
+        UUID inScope = TestAgents.chunk(jdbc, projectId, doc,
+                3, "Convolutional networks detected rice blast with 94 percent accuracy on field images.");
+        UUID otherDoc = TestAgents.document(jdbc, projectId, owner.id(), "READY");
+        TestAgents.chunk(jdbc, projectId, otherDoc, 1, "Rice blast detection with convolutional networks in labs.");
+        SignedIn stranger = TestUsers.signUp(mvc, "stranger");
+        UUID strangerProject = project(stranger);
+        UUID strangerDoc = TestAgents.document(jdbc, strangerProject, stranger.id(), "READY");
+        TestAgents.chunk(jdbc, strangerProject, strangerDoc, 1, "Rice blast convolutional networks field images.");
+
+        UUID id = startedAndQueued();
+        String g = grant(claim(id).andReturn());
+        String search = "/internal/v1/executions/" + id + "/knowledge/search";
+        String body = "{\"queries\":[\"How accurate is rice blast detection?\",\"convolutional networks\"],\"limit\":10}";
+        MvcResult r = internal(post(search).header(GRANT, g).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andReturn();
+        List<String> ids = JsonPath.read(body(r), "$.passages[*].chunk_id");
+        assertThat(ids).containsExactly(inScope.toString());   // only the execution's document, only this project
+        mvc.perform(post(search).header("Authorization", RUNTIME).header(GRANT, g)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.passages[0].document_id").value(doc.toString()))
+                .andExpect(jsonPath("$.passages[0].page_start").value(3))
+                .andExpect(jsonPath("$.passages[0].section").value("Results"))
+                .andExpect(jsonPath("$.passages[0].title").value("paper.pdf"));
+        // No grant, bad input, and a finished attempt are refused.
+        internal(post(search).contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        internal(post(search).header(GRANT, g).contentType(MediaType.APPLICATION_JSON).content("{\"queries\":[\" \"]}"))
+                .andExpect(status().isBadRequest());
+        result(id, 1, g, "{\"status\":\"FAILED\",\"errorClass\":\"INPUT\",\"errorCode\":\"X\"}");
+        internal(post(search).header(GRANT, g).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void sseRefusalsUseProblemJsonEvenForEventStreamClients() throws Exception {
         UUID id = startedAndQueued();
         SignedIn outsider = TestUsers.signUp(mvc, "sse-outsider");

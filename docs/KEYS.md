@@ -16,6 +16,10 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `API_URL` | No (default http://localhost:8080) | U04 | Target of `scripts/publish-catalog.sh`. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PORT` | Yes (any local value) | U00 | Choose locally; SeaweedFS is configured from these at start. |
 | `CORE_API_PUBLIC_KEY` | Yes for runtime `/internal/**` | U05 | ES256 public key the runtime uses to verify Core service tokens. Locally `gen-dev-keys.sh` writes the `core-api` pair to `.secrets/` and `scripts/run-runtime.sh` exports the public half. Blank = every call refused. |
+| `AGENT_RUNTIME_PRIVATE_KEY` | Yes for the worker | U07 | ES256 private key (PEM) the worker signs its calls to the Core with (`iss=agent-runtime`); the API holds the public half (`RW_AGENT_RUNTIME_PUBLIC_KEY`). Locally `gen-dev-keys.sh` writes the pair to `.secrets/` and `scripts/run-worker.sh` exports it. Production: secret manager. |
+| `CORE_API_URL` | No (http://localhost:8080) | U07 | Where the worker reaches the Core's internal API. |
+| `REDIS_URL` | No (redis://localhost:6379/0, built from `REDIS_HOST`/`REDIS_PORT` by `run-worker.sh`) | U07 | Redis holding the agent command stream and cancel flags. |
+| `WORKER_CONCURRENCY`, `WORKER_HEARTBEAT_S`, `WORKER_RESULT_RETRY_S`, `WORKER_RECLAIM_IDLE_S`, `WORKER_ID` | No (4, 15, 600, 120, `<host>-<pid>`) | U07 | Worker tuning (Ch.13.3, Ch.19.7). |
 | `RUNTIME_PORT` | No (default 8000) | U05 | Port of the Python runtime (bound to 127.0.0.1). |
 | `RUNTIME_DB_USER`, `RUNTIME_DB_PASSWORD` | Yes (any local value) | U05 | Role Flyway V3 creates for LangGraph checkpoints (schema `agent_rt` only). Change the password outside development. |
 | `LLM_PROVIDER` | Yes | U05 | `fake` (default, free, deterministic), `anthropic`, or `openai_compatible`. |
@@ -30,5 +34,4 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `CROSSREF_MAILTO` | Recommended | U12 | Your contact email; puts requests in Crossref's "polite" pool. No signup. |
 | `SEMANTIC_SCHOLAR_API_KEY` | Optional | U12 | Request at semanticscholar.org/product/api. The adapter is off when blank. |
 
-Later units add more service-to-service settings (e.g. the runtime's Core URL in U07); they will be listed here
-when introduced.
+Later units add more settings; they are listed here when introduced.

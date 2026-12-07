@@ -121,3 +121,30 @@ def test_transient_failure_retries_from_the_last_checkpoint(database):
     assert asyncio.run(flow())["status"] == "COMPLETED"
     assert calls["n"] == 2  # retrieval was not repeated; only the failed model node re-ran
     assert CONFIG.id == "literature-review"
+
+
+def test_resumed_execution_copies_the_failed_runs_thread(database):
+    """Workflow G in PostgreSQL: the worker copies the failed execution's thread (acopy_thread) into the new one."""
+    from agent_runtime.core.client import Claim
+    from agent_runtime.orchestrator.worker import Worker
+    from tests.test_worker import FakeClient, FakeQueue, command
+    from tests.test_worker import Script as WorkerScript
+    from tests.test_worker import spec as worker_spec
+
+    llm = WorkerScript(AgentError(ErrorClass.TRANSIENT, "LLM_5XX", "down"),
+                       final("reached 91.2 percent accuracy on the held-out"))
+    client = FakeClient(Claim(worker_spec("pg-src"), "grant", None, None),
+                        Claim(worker_spec("pg-dst"), "grant", None, "pg-src"))
+
+    async def flow():
+        async with postgres_checkpointer(database["runtime"]) as saver:
+            engine, _ = build(Script())
+            w = Worker(FakeQueue(), client, engine.agents, engine.tools, llm, saver, "w1")
+            await w.handle(command("pg-src"))
+            await w.handle(command("pg-dst"))
+
+    asyncio.run(flow())
+    assert [r["status"] for r in client.results] == ["FAILED", "COMPLETED"]
+    assert client.searches == 1
+    with psycopg.connect(database["admin"], autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM agent_rt.checkpoints WHERE thread_id = 'pg-src'").fetchone()[0] > 0

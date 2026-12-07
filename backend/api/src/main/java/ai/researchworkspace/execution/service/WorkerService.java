@@ -17,6 +17,7 @@ import ai.researchworkspace.execution.repository.ExecutionRepository;
 import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
 import ai.researchworkspace.execution.domain.WorkerReports.Usage;
 import ai.researchworkspace.execution.service.GrantTokens.Grant;
+import ai.researchworkspace.knowledge.domain.Passage;
 import ai.researchworkspace.knowledge.service.KnowledgeQueries;
 import java.time.Clock;
 import java.time.Duration;
@@ -155,6 +156,58 @@ public class WorkerService {
         return executions.find(e.resumedFromId())
                 .filter(s -> s.agentVersionId().equals(e.agentVersionId()) && Objects.equals(s.input(), e.input()))
                 .map(Execution::id).orElse(null);
+    }
+
+    // ---- authorised retrieval ---------------------------------------------------------------------------------
+
+    public static final int MAX_QUERIES = 5;
+    public static final int MAX_QUERY_CHARS = 1_000;
+    public static final int MAX_PASSAGES = 50;
+    public static final int EMBEDDING_DIMENSIONS = 1_024;
+
+    /**
+     * {@code POST /internal/v1/executions/{id}/knowledge/search} (Ch.19.4 "Authorised retrieval"): the project comes
+     * from the grant and, when the execution's input names documents, only those documents are searched; the worker
+     * cannot widen either. The grant's attempt must still be running.
+     */
+    @Transactional(readOnly = true)
+    public List<Passage> searchKnowledge(String grantToken, UUID executionId, List<String> queries, Integer limit,
+                                         List<List<Double>> embeddings, String embeddingModel) {
+        Grant g = grants.verifyExecution(grantToken, executionId);
+        Execution e = executions.find(executionId).orElseThrow(() -> ApiException.notFound("Execution not found"));
+        if (!e.projectId().equals(g.projectId())) {
+            throw new ApiException(403, ExecutionErrorCodes.GRANT_INVALID, "grant project mismatch");
+        }
+        requireRunning(executionId, g.attemptNo());
+        if (queries == null || queries.isEmpty() || queries.size() > MAX_QUERIES
+                || queries.stream().anyMatch(q -> q == null || q.isBlank() || q.length() > MAX_QUERY_CHARS)) {
+            throw ApiException.badRequest("queries must hold 1-" + MAX_QUERIES + " non-blank strings of at most "
+                    + MAX_QUERY_CHARS + " characters");
+        }
+        int n = limit == null ? 20 : limit;
+        if (n < 1 || n > MAX_PASSAGES) {
+            throw ApiException.badRequest("limit must be 1-" + MAX_PASSAGES);
+        }
+        if (embeddings != null) {
+            if (embeddings.size() != queries.size() || embeddingModel == null || embeddingModel.isBlank()
+                    || embeddings.stream().anyMatch(v -> v == null || v.size() != EMBEDDING_DIMENSIONS)) {
+                throw ApiException.badRequest("embeddings need one " + EMBEDDING_DIMENSIONS
+                        + "-dimension vector per query and an embeddingModel");
+            }
+        }
+        return knowledge.search(g.projectId(), documentScope(e.input()), queries, embeddings, embeddingModel, n);
+    }
+
+    /** Documents named by the execution input ({@code document_ids} / {@code document_id}), or null for all. */
+    private static Set<UUID> documentScope(Map<String, Object> input) {
+        Set<UUID> ids = new LinkedHashSet<>();
+        if (input != null && input.get("document_ids") instanceof List<?> list) {
+            list.forEach(o -> ids.add(UUID.fromString(String.valueOf(o))));
+        }
+        if (input != null && input.get("document_id") instanceof String s) {
+            ids.add(UUID.fromString(s));
+        }
+        return ids.isEmpty() ? null : ids;
     }
 
     // ---- attempt-scoped callbacks -----------------------------------------------------------------------------

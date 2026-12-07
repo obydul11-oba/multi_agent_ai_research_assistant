@@ -64,6 +64,13 @@ scripts/run-api.sh                      # terminal 1 (creates dev service keys i
 scripts/publish-catalog.sh --activate   # terminal 2
 ```
 
+Run an agent end to end (fake LLM, no keys): with the API running and the catalog activated,
+
+```bash
+scripts/run-worker.sh                   # terminal 2: reads rw:agent-commands, runs agents, reports to the API
+scripts/smoke-e2e-worker.py             # terminal 3: starts a Literature Review run and follows it to COMPLETED
+```
+
 Start the Python agent runtime (internal only, port 8000):
 
 ```bash

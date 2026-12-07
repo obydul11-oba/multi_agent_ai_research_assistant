@@ -93,6 +93,15 @@ public class GrantTokens {
 
     /** Verifies the token and that it was issued for this execution and attempt; 403 GRANT_INVALID otherwise. */
     public Grant verify(String token, UUID executionId, int attemptNo) {
+        Grant g = verifyExecution(token, executionId);
+        if (g.attemptNo() != attemptNo) {
+            throw invalid("grant was issued for another execution or attempt");
+        }
+        return g;
+    }
+
+    /** For execution-scoped calls without an attempt in the path (knowledge search): the attempt comes from the grant. */
+    public Grant verifyExecution(String token, UUID executionId) {
         if (token == null || token.isBlank()) {
             throw invalid("an execution grant is required");
         }
@@ -111,7 +120,7 @@ public class GrantTokens {
             Grant g = new Grant(UUID.fromString(c.getStringClaim("executionId")),
                     c.getIntegerClaim("attemptNo"), UUID.fromString(c.getStringClaim("projectId")),
                     tools(c.getJSONObjectClaim("tools")), c.getExpirationTime().toInstant());
-            if (!g.executionId().equals(executionId) || g.attemptNo() != attemptNo) {
+            if (!g.executionId().equals(executionId)) {
                 throw invalid("grant was issued for another execution or attempt");
             }
             return g;

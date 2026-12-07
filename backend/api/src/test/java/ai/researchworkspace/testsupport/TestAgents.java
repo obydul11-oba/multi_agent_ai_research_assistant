@@ -61,6 +61,33 @@ public final class TestAgents {
                 """).param("p", projectId).param("u", userId).param("s", status).query(UUID.class).single();
     }
 
+    /**
+     * Adds a chunk to the document's current version, creating version 1 if needed (ingestion is U10).
+     * Returns the chunk id.
+     */
+    public static UUID chunk(JdbcClient jdbc, UUID projectId, UUID documentId, int page, String content) {
+        UUID version = jdbc.sql("SELECT current_version_id FROM documents WHERE id = :d").param("d", documentId)
+                .query((rs, i) -> rs.getObject(1, UUID.class)).optional().orElse(null);
+        if (version == null) {
+            version = jdbc.sql("""
+                    INSERT INTO document_versions (project_id, document_id, version_no, object_key, sha256, size_bytes,
+                        mime_type, page_count)
+                    VALUES (:p, :d, 1, :key, repeat('b', 64), 1000, 'application/pdf', 10) RETURNING id
+                    """).param("p", projectId).param("d", documentId).param("key", "test/" + documentId)
+                    .query(UUID.class).single();
+            jdbc.sql("UPDATE documents SET current_version_id = :v WHERE id = :d").param("v", version)
+                    .param("d", documentId).update();
+        }
+        return jdbc.sql("""
+                INSERT INTO document_chunks (project_id, document_version_id, ordinal, chunk_type, section_path,
+                    page_start, page_end, content, token_count)
+                VALUES (:p, :v, (SELECT coalesce(max(ordinal), 0) + 1 FROM document_chunks WHERE document_version_id = :v),
+                    'TEXT', 'Results', :page, :page, :content, 50)
+                RETURNING id
+                """).param("p", projectId).param("v", version).param("page", page).param("content", content)
+                .query(UUID.class).single();
+    }
+
     private static String read(String path) {
         try {
             // Tests run from backend/api; the exported contract schemas live at the repository root.
