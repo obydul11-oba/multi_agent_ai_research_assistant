@@ -1,0 +1,246 @@
+{
+  "$defs": {
+    "Alternative": {
+      "additionalProperties": false,
+      "properties": {
+        "approach": {
+          "$ref": "#/$defs/Approach"
+        },
+        "design": {
+          "title": "Design",
+          "type": "string"
+        },
+        "trade_offs": {
+          "title": "Trade Offs",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approach",
+        "design",
+        "trade_offs"
+      ],
+      "title": "Alternative",
+      "type": "object"
+    },
+    "Approach": {
+      "enum": [
+        "QUALITATIVE",
+        "QUANTITATIVE",
+        "MIXED"
+      ],
+      "title": "Approach",
+      "type": "string"
+    },
+    "Claim": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "finding_type": {
+          "$ref": "#/$defs/FindingType"
+        },
+        "statement": {
+          "minLength": 5,
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement",
+        "finding_type"
+      ],
+      "title": "Claim",
+      "type": "object"
+    },
+    "DesignOption": {
+      "additionalProperties": false,
+      "properties": {
+        "approach": {
+          "$ref": "#/$defs/Approach"
+        },
+        "design": {
+          "title": "Design",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approach",
+        "design",
+        "rationale"
+      ],
+      "title": "DesignOption",
+      "type": "object"
+    },
+    "EvidenceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "quote": {
+          "maxLength": 600,
+          "minLength": 20,
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "quote"
+      ],
+      "title": "EvidenceRef",
+      "type": "object"
+    },
+    "FindingType": {
+      "enum": [
+        "SUPPORTED",
+        "INTERPRETATION",
+        "HYPOTHESIS",
+        "UNVERIFIED"
+      ],
+      "title": "FindingType",
+      "type": "string"
+    },
+    "HandoffProposal": {
+      "additionalProperties": false,
+      "properties": {
+        "needed_capability": {
+          "title": "Needed Capability",
+          "type": "string"
+        },
+        "proposed_input": {
+          "additionalProperties": true,
+          "title": "Proposed Input",
+          "type": "object"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "needed_capability",
+        "reason"
+      ],
+      "title": "HandoffProposal",
+      "type": "object"
+    },
+    "ValidityThreat": {
+      "additionalProperties": false,
+      "properties": {
+        "mitigation": {
+          "title": "Mitigation",
+          "type": "string"
+        },
+        "threat": {
+          "title": "Threat",
+          "type": "string"
+        }
+      },
+      "required": [
+        "threat",
+        "mitigation"
+      ],
+      "title": "ValidityThreat",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "alternatives": {
+      "items": {
+        "$ref": "#/$defs/Alternative"
+      },
+      "minItems": 1,
+      "title": "Alternatives",
+      "type": "array"
+    },
+    "claims": {
+      "items": {
+        "$ref": "#/$defs/Claim"
+      },
+      "title": "Claims",
+      "type": "array"
+    },
+    "ethics_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Ethics Notes",
+      "type": "array"
+    },
+    "ethics_review_likely": {
+      "title": "Ethics Review Likely",
+      "type": "boolean"
+    },
+    "evaluation_strategy": {
+      "title": "Evaluation Strategy",
+      "type": "string"
+    },
+    "framework": {
+      "title": "Framework",
+      "type": "string"
+    },
+    "handoffs": {
+      "items": {
+        "$ref": "#/$defs/HandoffProposal"
+      },
+      "title": "Handoffs",
+      "type": "array"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "procedure": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Procedure",
+      "type": "array"
+    },
+    "recommended_design": {
+      "$ref": "#/$defs/DesignOption"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "validity_threats": {
+      "items": {
+        "$ref": "#/$defs/ValidityThreat"
+      },
+      "title": "Validity Threats",
+      "type": "array"
+    }
+  },
+  "required": [
+    "summary",
+    "claims",
+    "limitations",
+    "recommended_design",
+    "alternatives",
+    "framework",
+    "procedure",
+    "evaluation_strategy",
+    "validity_threats",
+    "ethics_review_likely"
+  ],
+  "title": "MethodologyOutput",
+  "type": "object"
+}

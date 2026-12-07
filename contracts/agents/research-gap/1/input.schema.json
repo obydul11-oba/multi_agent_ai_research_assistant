@@ -1,0 +1,34 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "document_ids": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 30,
+      "title": "Document Ids",
+      "type": "array"
+    },
+    "focus_question": {
+      "maxLength": 4000,
+      "minLength": 10,
+      "title": "Focus Question",
+      "type": "string"
+    },
+    "run_external_search": {
+      "default": false,
+      "title": "Run External Search",
+      "type": "boolean"
+    },
+    "use_approved_findings": {
+      "default": true,
+      "title": "Use Approved Findings",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "focus_question"
+  ],
+  "title": "ResearchGapInput",
+  "type": "object"
+}

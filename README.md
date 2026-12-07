@@ -57,5 +57,12 @@ scripts/dev-down.sh          # stop (add --wipe to delete all local data)
 | Redis 8 | `localhost:6379` |
 | SeaweedFS S3 API | `http://localhost:8333` |
 
+Publish the agent and tool catalog to a running API (validates offline first; idempotent):
+
+```bash
+scripts/run-api.sh                      # terminal 1 (creates dev service keys in .secrets/ on first run)
+scripts/publish-catalog.sh --activate   # terminal 2
+```
+
 No API keys are needed to run anything: the LLM and embeddings default to deterministic fakes.
 See [`docs/KEYS.md`](docs/KEYS.md).

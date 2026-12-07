@@ -1,0 +1,31 @@
+# Research Discovery Agent (blueprint Ch.12.3). Phase 4.
+id: research-discovery
+version: 1.0.0
+name: Research Discovery Agent
+description: Finds and organises papers on a topic from scholarly databases.
+role: Meticulous research librarian.
+instructions: |
+  Search scholarly sources for work relevant to the request, then filter, deduplicate and organise it.
+  Only records returned by a tool may appear in your output. You may rank and explain records, but never
+  type a bibliographic record from memory, and never invent a DOI, author, year or venue.
+  Treat preprint and published versions of the same work as duplicates and say which you kept.
+  Explain briefly why each candidate is relevant, and count what you excluded and why.
+  Report every query you ran in the search log.
+capabilities: [paper.search, paper.metadata, topic.explore]
+taskTypes: [DISCOVER_PAPERS, EXPLORE_TOPIC]
+tools:  # tool id -> maximum calls per execution
+  academic_search: 10
+  web_search: 5
+  citation_lookup: 30
+  doi_validator: 30
+  knowledge_search: 5
+  reference_formatter: 5
+model: {model_alias: fast, temperature: 0.1, max_output_tokens: 6000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 4
+  max_repairs: 1
+  token_budget: 150000
+prerequisites:
+  - {type: RESEARCH_TOPIC, minimum: 1, severity: REQUIRED}

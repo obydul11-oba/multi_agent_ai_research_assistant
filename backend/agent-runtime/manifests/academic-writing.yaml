@@ -1,0 +1,26 @@
+# Academic Writing Agent (blueprint Ch.12.10). Phase 7.
+id: academic-writing
+version: 1.0.0
+name: Academic Writing Agent
+description: Drafts and revises academic text that stays consistent with the evidence.
+role: Academic writing editor.
+instructions: |
+  Draft or revise the requested section in clear academic language while preserving the author's meaning.
+  Cite only sources present in the project. Every new factual sentence without supporting evidence must be
+  marked [needs source] in the text itself and listed in needs_source. Never invent citations.
+  Explain your main changes briefly.
+capabilities: [writing.draft, writing.revise]
+taskTypes: [DRAFT_WRITING, REVISE_WRITING]
+tools:  # tool id -> maximum calls per execution
+  knowledge_search: 10
+  citation_lookup: 10
+  reference_formatter: 5
+model: {model_alias: reasoning, temperature: 0.4, max_output_tokens: 8000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 4
+  max_repairs: 1
+  token_budget: 200000
+prerequisites:
+  - {type: APPROVED_FINDINGS, minimum: 1, severity: RECOMMENDED, note: Draft text in the input also satisfies this.}

@@ -11,7 +11,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U01 | Database and backend skeleton | DONE |
 | U02 | Authentication and users | DONE |
 | U03 | Projects, membership, access guard, notes | DONE |
-| U04 | Agent registry and tool catalog | TODO |
+| U04 | Agent registry and tool catalog | DONE |
 | U05 | Python runtime foundation | TODO |
 | U06 | Execution backend | TODO |
 | U07 | End-to-end worker | TODO |
@@ -30,8 +30,8 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Backend test suite (2026-12-07, Docker available):** 104 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`).
+**Test suites (2026-12-07, Docker available):** Java 116 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 16 passed (`cd backend/agent-runtime && uv run pytest`).
 
 ## U00: Environment and repository bootstrap
 
@@ -208,6 +208,64 @@ sends the outsider's PATCH without `If-Match` too. `smoke-api-projects.py` passe
 
 **Next unit**: U04, agent registry and tool catalog.
 
+## U04: Agent registry and tool catalog
+
+**Built** (blueprint Ch.9, Ch.12, Ch.16.1-16.4, Ch.19.6, Ch.20.5)
+- `contracts/capabilities.yaml`: closed vocabulary (20 capabilities, 16 task types, 4 prerequisite types, severities),
+  packaged into the API jar.
+- `backend/agent-runtime` (uv, CPython 3.12.16, Pydantic 2.14.4, the version Appendix C was tested with):
+  - `schemas/common.py`, `errors.py`, `registry/config.py`: the blueprint's tested `AgentOutput`, `ExecutionSpec`,
+    error taxonomy and `AgentConfig` (with `sha256()`), plus `AgentManifest` = config + catalog metadata.
+  - `agents/<name>.py`: Pydantic input/output schemas for all 9 agents from the Ch.12 tables (agent classes come in
+    their units). Literature Review keeps the tested models and adds optional summaries/findings/disagreements.
+  - `tools/catalog.py`: the 11 tools of Ch.16.2 with input/output schemas, side effect, timeout, rate limit, phase.
+    `web_search` ships disabled (open decision O-3).
+  - `manifests/*.yaml`: one per agent; tool grants equal the Ch.16.4 matrix (asserted by a test); instructions carry
+    each agent's governing rule.
+  - `catalog/publish.py` CLI: offline validation, `--export-schemas`, then POST tools, POST agents, optional
+    `--activate`; authenticates with a 2-minute ES256 service JWT (`catalog/service_token.py`).
+  - `contracts/agents/<id>/1/{input,output}.schema.json`: exported schemas; a test fails if they drift.
+- Java `tool` module: `ToolCatalogService` (publish = insert or update only when something changed; operator
+  enable/disable never overwritten by a re-publish), `POST /internal/v1/admin/tool-manifests`,
+  `/tools/{id}/enable|disable`.
+- Java `agent` module: `AgentCatalogService` (validation against the vocabulary and the tool catalog; immutable
+  versions: same hash = UNCHANGED, different hash = 409 `VERSION_IMMUTABLE`; publishing never enables; `activate`
+  sets the current version and enables; 60 s enabled-catalog cache, refreshed at once after changes),
+  `POST /internal/v1/admin/agent-manifests`, `/agents/{id}/activate|enable|disable`, and the public
+  `GET /api/v1/agents`, `/{agentId}` (input schema, `outputSchemaId` e.g. `literature-review/1`, effective tools =
+  granted AND enabled, prerequisites; never instructions or role), `/{agentId}/capabilities` (with labels).
+- Internal API security (`auth.web.InternalSecurityConfig`, `InternalJwtDecoder`): separate stateless chain for
+  `/internal/**` (order 1): ES256 only, known issuer's key, `aud=core-internal`, current, lifetime at most 5 min;
+  `/internal/v1/admin/**` needs scope `catalog:publish`; anything else under `/internal` is denied until U06.
+  A browser session cannot call `/internal`, and a service token cannot call `/api`.
+- `db/migration/V2__agent_task_types.sql` (D11). Scripts: `gen-dev-keys.sh` (`.secrets/`, git-ignored),
+  `publish-catalog.sh`; `run-api.sh` exports the public keys.
+
+**Tests**: Java 116 (0 skipped): `InternalJwtDecoderTest` (forged signature, unknown/blank issuer, wrong audience,
+HS256, malformed, expired, too long-lived, issued in the future), `AgentCatalogServiceTest` (8: create, unchanged,
+409, 11 invalid-manifest cases, duplicates, enable without version, cache TTL and invalidation, effective tools),
+`CatalogIntegrationTest` (2, Testcontainers: auth matrix for `/internal`, publish, idempotency, 409, activation,
+public catalog, tool enable, disable, audit). Python 16: manifests valid, Ch.16.4 matrix, LR manifest equals Ch.9.3,
+hash stability, vocabulary violations reported, Appendix E input schema, outputs extend `AgentOutput`, input
+validators, payload shape, contract schemas up to date, ES256 token claims, publish order with a mock transport.
+
+**Verified live** against the Compose stack: Flyway applied V2; `publish-catalog.sh --activate` created 11 tools and
+9 agents and activated them; a second run reported everything UNCHANGED; a signed-in user saw all 9 agents;
+`research-discovery`'s effective tools exclude the disabled `web_search`; the stored hash equals Python's
+`AgentConfig.sha256()`; editing a manifest without bumping its version was refused (409, exit 1);
+`smoke-api-projects.py` still 33/33.
+
+**Run and test**
+```bash
+source scripts/env.sh
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest)
+scripts/dev-up.sh && scripts/run-api.sh        # in another terminal:
+scripts/publish-catalog.sh --activate          # idempotent; add --check-only to validate offline
+```
+
+**Next unit**: U05, Python runtime foundation.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -222,6 +280,9 @@ sends the outsider's PATCH without `If-Match` too. `smoke-api-projects.py` passe
 | D8 | U02 | `users` uses `JdbcClient`, not JPA, although Ch.17.7 suggests JPA for ordinary aggregates | `citext` + `jsonb` columns and `ddl-auto=validate` make the JPA mapping fragile; JPA will be used where it fits cleanly |
 | D9 | U02 | CSRF token is returned unmasked (`CsrfTokenRequestAttributeHandler`), not Spring Security's default XOR-masked form | The SPA echoes the value from the JSON body; responses are same-origin JSON, so BREACH-style masking adds little |
 | D10 | U03 | `DELETE /projects/{id}` takes a JSON body (`confirmName`), as Ch.20.4 specifies, although some HTTP tooling drops DELETE bodies | Blueprint contract kept; the web client sends it |
+| D11 | U04 | Migration V2 adds `agent_versions.task_types text[]` | Ch.9.3 says Java reads `taskTypes` (score term T, Ch.10.3) but Appendix B has no column. A one-time platform change; adding an agent still needs no migration (NFR-11) |
+| D12 | U04 | Prerequisites carry optional `capability`, `anyOf` and `note` besides `type`/`minimum`/`severity` | Ch.12 states conditional prerequisites ("CSV for stats.compute", "5 findings or 5 documents") that the Ch.9.3 shape cannot express |
+| D13 | U04 | Agent payload keys are snake_case everywhere, including Research Gap (`gap_type`, `counter_evidence`) | Ch.20.1 rule; the camelCase in the Ch.12.12 fragment is marked illustrative |
 
 ## Assumptions
 
@@ -239,6 +300,11 @@ sends the outsider's PATCH without `If-Match` too. `smoke-api-projects.py` passe
 | A11 | U03 | Member management (invite, change role, remove) is not built: sharing is post-MVP (FR-16 "P", Ch.32.2). The guard and schema already support all three roles. |
 | A12 | U03 | Project purge job (hard delete after 30 days, objects and checkpoints included, Ch.17.8) is deferred to U21. Soft-deleted projects are invisible to every route now. |
 | A13 | U03 | Archived projects: every read works; every write (PATCH, notes) gives 409 PROJECT_ARCHIVED. Unarchive and delete stay allowed for the owner. |
+| A14 | U04 | Agents described as "fast, reasoning for synthesis" (Discovery, Dataset) use alias `fast`: `AgentConfig` has one model alias. A per-step alias can be added in U12/U19 if quality needs it. |
+| A15 | U04 | Prerequisites that input can satisfy (reviewer: document *or draft text*; writing: findings *or draft text*; methodology: research question is an input) are RECOMMENDED, so they never block the Start button. |
+| A16 | U04 | `/internal/**` shares port 8080 with the public API, protected by its own JWT-only chain; the reverse proxy blocks `/internal` (U21). A separate private listener can be added then if needed (Ch.19.6). |
+| A17 | U04 | Tool budgets per agent and token budgets for agents other than Literature Review are starting values chosen here (blueprint gives only LR's). Tune with evaluation sets. |
+| A18 | U04 | Python import-linter layer contracts start in U05, when the runtime has presentation (FastAPI), business (engine) and data (Core client) layers. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units

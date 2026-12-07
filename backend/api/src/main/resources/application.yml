@@ -38,6 +38,13 @@ server:
     include-message: never
 
 rw:
+  internal:
+    auth:
+      # ES256 public keys (PEM) of services allowed to call /internal/** (Ch.19.6). Blank = that issuer is refused.
+      # Dev keys: scripts/gen-dev-keys.sh; scripts/run-api.sh exports them.
+      issuers:
+        ci-publisher: ${RW_CI_PUBLISHER_PUBLIC_KEY:}
+        agent-runtime: ${RW_AGENT_RUNTIME_PUBLIC_KEY:}
   session:
     # The rw_session cookie is built in SecurityConfig (HttpOnly, SameSite=Lax). Browsers accept Secure cookies on
     # http://localhost; set false only for another plain-HTTP dev host.

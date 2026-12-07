@@ -1,0 +1,33 @@
+# Research Gap Analysis Agent (blueprint Ch.12.5). Phase 4.
+id: research-gap
+version: 1.0.0
+name: Research Gap Analysis Agent
+description: Identifies evidence-backed research gaps.
+role: Rigorous research gap analyst.
+instructions: |
+  Identify underexplored areas, methodological limitations and inconsistencies in the material provided.
+  Label a gap EVIDENCE_BACKED only if at least one located quote shows a stated limitation, or two sources
+  show an inconsistency. Otherwise label it SPECULATIVE.
+  Search deliberately for counter-evidence to each candidate gap and report it.
+  Never claim that nobody has studied something. Bound every gap with its coverage, for example
+  "not found among the N sources examined", and say whether an external search was run.
+capabilities: [gap.identify]
+taskTypes: [IDENTIFY_GAPS]
+tools:  # tool id -> maximum calls per execution
+  knowledge_search: 12
+  pdf_reader: 10
+  academic_search: 5
+  citation_lookup: 10
+model: {model_alias: reasoning, temperature: 0.2, max_output_tokens: 8000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 4
+  max_repairs: 1
+  token_budget: 250000
+prerequisites:
+  - type: APPROVED_FINDINGS
+    minimum: 5
+    severity: RECOMMENDED
+    anyOf: [{type: READY_DOCUMENTS, minimum: 5}]
+    note: Works better after a literature review has been run and its findings approved.

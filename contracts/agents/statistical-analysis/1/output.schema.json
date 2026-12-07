@@ -1,0 +1,265 @@
+{
+  "$defs": {
+    "AssumptionCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "assumption": {
+          "title": "Assumption",
+          "type": "string"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence"
+        },
+        "status": {
+          "$ref": "#/$defs/AssumptionStatus"
+        }
+      },
+      "required": [
+        "assumption",
+        "status"
+      ],
+      "title": "AssumptionCheck",
+      "type": "object"
+    },
+    "AssumptionStatus": {
+      "enum": [
+        "MET",
+        "VIOLATED",
+        "UNCHECKED",
+        "NOT_APPLICABLE"
+      ],
+      "title": "AssumptionStatus",
+      "type": "string"
+    },
+    "Claim": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "finding_type": {
+          "$ref": "#/$defs/FindingType"
+        },
+        "statement": {
+          "minLength": 5,
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement",
+        "finding_type"
+      ],
+      "title": "Claim",
+      "type": "object"
+    },
+    "ComputedResult": {
+      "additionalProperties": false,
+      "properties": {
+        "function": {
+          "title": "Function",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "title": "Parameters",
+          "type": "object"
+        },
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        },
+        "tool_call_id": {
+          "title": "Tool Call Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "function",
+        "result",
+        "tool_call_id"
+      ],
+      "title": "ComputedResult",
+      "type": "object"
+    },
+    "EvidenceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "quote": {
+          "maxLength": 600,
+          "minLength": 20,
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "quote"
+      ],
+      "title": "EvidenceRef",
+      "type": "object"
+    },
+    "FindingType": {
+      "enum": [
+        "SUPPORTED",
+        "INTERPRETATION",
+        "HYPOTHESIS",
+        "UNVERIFIED"
+      ],
+      "title": "FindingType",
+      "type": "string"
+    },
+    "HandoffProposal": {
+      "additionalProperties": false,
+      "properties": {
+        "needed_capability": {
+          "title": "Needed Capability",
+          "type": "string"
+        },
+        "proposed_input": {
+          "additionalProperties": true,
+          "title": "Proposed Input",
+          "type": "object"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "needed_capability",
+        "reason"
+      ],
+      "title": "HandoffProposal",
+      "type": "object"
+    },
+    "TestRecommendation": {
+      "additionalProperties": false,
+      "properties": {
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        },
+        "assumptions": {
+          "items": {
+            "$ref": "#/$defs/AssumptionCheck"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "test": {
+          "title": "Test",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test",
+        "rationale",
+        "assumptions"
+      ],
+      "title": "TestRecommendation",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "chart_spec": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Chart Spec"
+    },
+    "claims": {
+      "items": {
+        "$ref": "#/$defs/Claim"
+      },
+      "title": "Claims",
+      "type": "array"
+    },
+    "computed_results": {
+      "items": {
+        "$ref": "#/$defs/ComputedResult"
+      },
+      "title": "Computed Results",
+      "type": "array"
+    },
+    "handoffs": {
+      "items": {
+        "$ref": "#/$defs/HandoffProposal"
+      },
+      "title": "Handoffs",
+      "type": "array"
+    },
+    "interpretation": {
+      "title": "Interpretation",
+      "type": "string"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "multiple_comparisons_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Multiple Comparisons Note"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "test_recommendation": {
+      "$ref": "#/$defs/TestRecommendation"
+    }
+  },
+  "required": [
+    "summary",
+    "claims",
+    "limitations",
+    "test_recommendation",
+    "interpretation"
+  ],
+  "title": "StatisticalAnalysisOutput",
+  "type": "object"
+}

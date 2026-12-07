@@ -1,0 +1,105 @@
+{
+  "$defs": {
+    "Variable": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/VariableRole"
+        },
+        "type": {
+          "$ref": "#/$defs/VariableType"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "role"
+      ],
+      "title": "Variable",
+      "type": "object"
+    },
+    "VariableRole": {
+      "enum": [
+        "OUTCOME",
+        "PREDICTOR",
+        "COVARIATE",
+        "GROUPING"
+      ],
+      "title": "VariableRole",
+      "type": "string"
+    },
+    "VariableType": {
+      "enum": [
+        "CONTINUOUS",
+        "ORDINAL",
+        "NOMINAL",
+        "BINARY",
+        "COUNT"
+      ],
+      "title": "VariableType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "data_file_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Data File Id"
+    },
+    "design": {
+      "maxLength": 2000,
+      "minLength": 3,
+      "title": "Design",
+      "type": "string"
+    },
+    "question": {
+      "maxLength": 4000,
+      "minLength": 10,
+      "title": "Question",
+      "type": "string"
+    },
+    "summary_statistics": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Summary Statistics"
+    },
+    "variables": {
+      "items": {
+        "$ref": "#/$defs/Variable"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Variables",
+      "type": "array"
+    }
+  },
+  "required": [
+    "question",
+    "variables",
+    "design"
+  ],
+  "title": "StatisticalAnalysisInput",
+  "type": "object"
+}

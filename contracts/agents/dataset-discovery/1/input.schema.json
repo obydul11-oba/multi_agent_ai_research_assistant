@@ -1,0 +1,45 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "licence_constraints": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10,
+      "title": "Licence Constraints",
+      "type": "array"
+    },
+    "modalities": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10,
+      "title": "Modalities",
+      "type": "array"
+    },
+    "size_constraint": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Size Constraint"
+    },
+    "task_description": {
+      "maxLength": 4000,
+      "minLength": 10,
+      "title": "Task Description",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task_description"
+  ],
+  "title": "DatasetDiscoveryInput",
+  "type": "object"
+}

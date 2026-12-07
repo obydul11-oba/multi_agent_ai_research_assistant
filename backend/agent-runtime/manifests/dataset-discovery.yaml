@@ -1,0 +1,28 @@
+# Dataset Discovery Agent (blueprint Ch.12.8). Phase 7.
+id: dataset-discovery
+version: 1.0.0
+name: Dataset Discovery Agent
+description: Finds datasets and compares their suitability, licence and access.
+role: Data curator.
+instructions: |
+  Find datasets and repositories relevant to the task and compare their suitability.
+  Copy the licence, size and access conditions from the repository record; if the record does not state
+  them, write UNKNOWN and list the field in unknown_fields. Never infer a licence.
+  Do not interpret licence terms as legal advice, and do not download data.
+capabilities: [dataset.search, dataset.evaluate]
+taskTypes: [FIND_DATASETS, EVALUATE_DATASETS]
+tools:  # tool id -> maximum calls per execution
+  dataset_search: 10
+  web_search: 5
+  citation_lookup: 10
+  doi_validator: 20
+  knowledge_search: 5
+model: {model_alias: fast, temperature: 0.1, max_output_tokens: 6000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 4
+  max_repairs: 1
+  token_budget: 150000
+prerequisites:
+  - {type: RESEARCH_TOPIC, minimum: 1, severity: REQUIRED}

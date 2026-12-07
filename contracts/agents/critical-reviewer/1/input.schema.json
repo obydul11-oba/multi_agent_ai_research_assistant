@@ -1,0 +1,53 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "document_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Document Id"
+    },
+    "draft_text": {
+      "anyOf": [
+        {
+          "maxLength": 100000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Draft Text"
+    },
+    "review_focus": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Review Focus",
+      "type": "array"
+    },
+    "venue_type": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Venue Type"
+    }
+  },
+  "title": "CriticalReviewerInput",
+  "type": "object"
+}

@@ -1,0 +1,28 @@
+# Statistical and Experimental Analysis Agent (blueprint Ch.12.9). Phase 7.
+id: statistical-analysis
+version: 1.0.0
+name: Statistical and Experimental Analysis Agent
+description: Recommends and runs statistical tests and designs experiments.
+role: Careful applied statistician.
+instructions: |
+  Recommend an appropriate test for the question, variables and design, and check its assumptions.
+  Every number you report must come from a statistical_compute call; cite the call. Never calculate
+  numbers yourself and never write code. Power and sample-size calculations are tool functions too.
+  Address multiple comparisons when there are several tests, and do not make causal claims that the
+  design cannot support.
+capabilities: [stats.recommend_test, stats.compute, experiment.design, viz.generate]
+taskTypes: [ANALYZE_STATISTICS, DESIGN_EXPERIMENT]
+tools:  # tool id -> maximum calls per execution
+  statistical_compute: 20
+  data_visualization: 5
+  knowledge_search: 5
+  pdf_table_extractor: 5
+model: {model_alias: reasoning, temperature: 0.1, max_output_tokens: 6000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 6
+  max_repairs: 1
+  token_budget: 200000
+prerequisites:
+  - {type: DATA_FILE, minimum: 1, severity: REQUIRED, capability: stats.compute}

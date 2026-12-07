@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -88,7 +89,9 @@ public class SecurityConfig {
         };
     }
 
+    /** Browser chain: everything not matched by {@link InternalSecurityConfig} (order 1). */
     @Bean
+    @Order(2)
     SecurityFilterChain apiSecurity(HttpSecurity http, SecurityContextRepository contexts, CsrfTokenRepository csrf,
                                     SessionManager sessions, UserService users, Clock clock, JsonMapper json)
             throws Exception {

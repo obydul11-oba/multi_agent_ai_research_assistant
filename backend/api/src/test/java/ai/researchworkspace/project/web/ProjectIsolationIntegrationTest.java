@@ -52,6 +52,14 @@ class ProjectIsolationIntegrationTest {
             new Route(HttpMethod.PATCH, "/api/v1/projects/{projectId}/notes/{noteId}", "{\"title\":\"stolen\"}"),
             new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/notes/{noteId}", null));
 
+    /**
+     * Id-bearing routes that are not tenant data, so the two-user check does not apply. Each needs a reason.
+     * Agents are a global, read-only catalog for every signed-in user (Ch.20.5); disabled agents are 404 for all.
+     */
+    static final Set<String> GLOBAL_ROUTES = Set.of(
+            "GET /api/v1/agents/{agentId}",
+            "GET /api/v1/agents/{agentId}/capabilities");
+
     @Autowired MockMvc mvc;
     @Autowired JdbcClient jdbc;
     @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings;
@@ -96,9 +104,10 @@ class ProjectIsolationIntegrationTest {
                 }
             }
         });
-        Set<String> covered = new TreeSet<>();
+        Set<String> covered = new TreeSet<>(GLOBAL_ROUTES);
         ROUTES.forEach(r -> covered.add(r.key()));
-        assertThat(covered).as("add every new id-bearing route to ROUTES").isEqualTo(registered);
+        assertThat(covered).as("add every new id-bearing route to ROUTES (or, with a reason, GLOBAL_ROUTES)")
+                .isEqualTo(registered);
     }
 
     @Test

@@ -1,0 +1,91 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "exclude_criteria": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Exclude Criteria",
+      "type": "array"
+    },
+    "from_year": {
+      "anyOf": [
+        {
+          "maximum": 2100,
+          "minimum": 1900,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "From Year"
+    },
+    "include_criteria": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Include Criteria",
+      "type": "array"
+    },
+    "max_results": {
+      "default": 25,
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Max Results",
+      "type": "integer"
+    },
+    "open_access_only": {
+      "default": false,
+      "title": "Open Access Only",
+      "type": "boolean"
+    },
+    "query": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "minLength": 3,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Query"
+    },
+    "to_year": {
+      "anyOf": [
+        {
+          "maximum": 2100,
+          "minimum": 1900,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "To Year"
+    },
+    "topic": {
+      "anyOf": [
+        {
+          "maxLength": 2000,
+          "minLength": 3,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Topic"
+    }
+  },
+  "title": "ResearchDiscoveryInput",
+  "type": "object"
+}

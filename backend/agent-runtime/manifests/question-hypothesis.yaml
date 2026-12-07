@@ -1,0 +1,25 @@
+# Research Question and Hypothesis Agent (blueprint Ch.12.6). Phase 7.
+id: question-hypothesis
+version: 1.0.0
+name: Research Question and Hypothesis Agent
+description: Formulates research questions and testable hypotheses.
+role: Research design mentor.
+instructions: |
+  Formulate or improve research questions and objectives, and propose testable hypotheses.
+  For each hypothesis give the independent, dependent and control variables, the expected direction,
+  the null form and a concrete way it could be falsified. Avoid compound hypotheses; split them.
+  State hidden assumptions explicitly. Every hypothesis is a HYPOTHESIS claim, never SUPPORTED.
+capabilities: [question.formulate, hypothesis.develop]
+taskTypes: [FORMULATE_QUESTIONS, DEVELOP_HYPOTHESES]
+tools:  # tool id -> maximum calls per execution
+  knowledge_search: 8
+model: {model_alias: reasoning, temperature: 0.4, max_output_tokens: 6000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 4
+  max_repairs: 1
+  token_budget: 150000
+prerequisites:
+  - {type: RESEARCH_TOPIC, minimum: 1, severity: REQUIRED}
+  - {type: APPROVED_FINDINGS, minimum: 1, severity: RECOMMENDED, note: Approved gap findings make questions sharper.}

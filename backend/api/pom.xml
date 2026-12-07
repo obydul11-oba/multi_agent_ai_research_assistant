@@ -68,6 +68,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-session-data-redis</artifactId>
     </dependency>
+    <!-- Internal API (U04+): short-lived ES256 service JWTs from the runtime and CI (Ch.19.6) -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+    </dependency>
     <dependency>
       <!-- Argon2PasswordEncoder needs BouncyCastle -->
       <groupId>org.bouncycastle</groupId>
@@ -118,6 +123,14 @@
     <resources>
       <resource>
         <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <!-- Closed capability vocabulary shared with the Python runtime (Ch.9.6) -->
+        <directory>${project.basedir}/../../contracts</directory>
+        <targetPath>contracts</targetPath>
+        <includes>
+          <include>capabilities.yaml</include>
+        </includes>
       </resource>
       <resource>
         <directory>${rw.migrations.dir}</directory>

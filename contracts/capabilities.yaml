@@ -1,0 +1,63 @@
+# Closed vocabulary shared by the Java Core and the Python runtime (blueprint Ch.8.1, Ch.9.6, Ch.10.3-10.4).
+# The Intent Analyzer may only use these names; unknown values are discarded. Manifests may only declare these.
+# Adding a capability or task type: edit this file, then publish the agent that uses it (Ch.9.6 step 4).
+version: 1
+
+capabilities:
+  # Research Discovery Agent (Ch.12.3)
+  paper.search: Search scholarly databases for papers
+  paper.metadata: Retrieve and verify bibliographic metadata
+  topic.explore: Explore a research topic and its sub-areas
+  # Literature Review Agent (Ch.12.4)
+  literature.summarize: Summarise papers
+  literature.compare: Compare studies
+  literature.synthesize: Synthesise findings across studies
+  # Research Gap Analysis Agent (Ch.12.5)
+  gap.identify: Identify evidence-backed research gaps
+  # Research Question and Hypothesis Agent (Ch.12.6)
+  question.formulate: Formulate and refine research questions
+  hypothesis.develop: Develop testable hypotheses
+  # Research Methodology Agent (Ch.12.7)
+  methodology.design: Design a research methodology
+  # Dataset Discovery Agent (Ch.12.8)
+  dataset.search: Find datasets and repositories
+  dataset.evaluate: Evaluate dataset suitability, licence and access
+  # Statistical and Experimental Analysis Agent (Ch.12.9)
+  stats.recommend_test: Recommend a statistical test
+  stats.compute: Compute statistics on uploaded data
+  experiment.design: Design an experiment
+  viz.generate: Produce a chart specification
+  # Academic Writing Agent (Ch.12.10)
+  writing.draft: Draft academic text from evidence
+  writing.revise: Revise academic text
+  # Critical Research Reviewer Agent (Ch.12.11)
+  review.critique: Critically review a paper or draft
+  citation.verify: Check citations and references
+
+# Values of intent.userIntent / secondaryIntents and of manifest taskTypes (score term T, Ch.10.3).
+task_types:
+  DISCOVER_PAPERS: Find papers on a topic
+  EXPLORE_TOPIC: Map a research area
+  SUMMARIZE_LITERATURE: Summarise papers
+  COMPARE_LITERATURE: Compare studies
+  IDENTIFY_GAPS: Find what is missing in the literature
+  FORMULATE_QUESTIONS: Formulate research questions
+  DEVELOP_HYPOTHESES: Develop hypotheses
+  DESIGN_METHODOLOGY: Design a methodology
+  FIND_DATASETS: Find datasets
+  EVALUATE_DATASETS: Evaluate datasets
+  ANALYZE_STATISTICS: Analyse data statistically
+  DESIGN_EXPERIMENT: Design an experiment
+  DRAFT_WRITING: Draft academic text
+  REVISE_WRITING: Revise academic text
+  REVIEW_PAPER: Review a paper or draft
+  VERIFY_CITATIONS: Verify citations
+
+# Prerequisite types evaluated by Java with plain queries (Ch.10.4).
+prerequisite_types:
+  READY_DOCUMENTS: Documents in status READY or PARTIAL
+  APPROVED_FINDINGS: Findings with review_status APPROVED
+  RESEARCH_TOPIC: Project research topic is set
+  DATA_FILE: A tabular data file is uploaded
+
+prerequisite_severities: [REQUIRED, RECOMMENDED]

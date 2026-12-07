@@ -1,0 +1,279 @@
+{
+  "$defs": {
+    "CitationCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "doi": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Doi"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "reference": {
+          "title": "Reference",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CitationStatus"
+        }
+      },
+      "required": [
+        "reference",
+        "status"
+      ],
+      "title": "CitationCheck",
+      "type": "object"
+    },
+    "CitationStatus": {
+      "enum": [
+        "VERIFIED",
+        "MISMATCH",
+        "NOT_FOUND",
+        "RETRACTED",
+        "UNVERIFIED"
+      ],
+      "title": "CitationStatus",
+      "type": "string"
+    },
+    "Claim": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "finding_type": {
+          "$ref": "#/$defs/FindingType"
+        },
+        "statement": {
+          "minLength": 5,
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "statement",
+        "finding_type"
+      ],
+      "title": "Claim",
+      "type": "object"
+    },
+    "EvidenceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "quote": {
+          "maxLength": 600,
+          "minLength": 20,
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "quote"
+      ],
+      "title": "EvidenceRef",
+      "type": "object"
+    },
+    "FindingType": {
+      "enum": [
+        "SUPPORTED",
+        "INTERPRETATION",
+        "HYPOTHESIS",
+        "UNVERIFIED"
+      ],
+      "title": "FindingType",
+      "type": "string"
+    },
+    "HandoffProposal": {
+      "additionalProperties": false,
+      "properties": {
+        "needed_capability": {
+          "title": "Needed Capability",
+          "type": "string"
+        },
+        "proposed_input": {
+          "additionalProperties": true,
+          "title": "Proposed Input",
+          "type": "object"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "needed_capability",
+        "reason"
+      ],
+      "title": "HandoffProposal",
+      "type": "object"
+    },
+    "IssueSeverity": {
+      "enum": [
+        "MAJOR",
+        "MINOR",
+        "SUGGESTION"
+      ],
+      "title": "IssueSeverity",
+      "type": "string"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "quote": {
+          "maxLength": 600,
+          "minLength": 5,
+          "title": "Quote",
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section"
+        }
+      },
+      "required": [
+        "quote"
+      ],
+      "title": "Location",
+      "type": "object"
+    },
+    "ReviewIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/Location"
+        },
+        "severity": {
+          "$ref": "#/$defs/IssueSeverity"
+        },
+        "suggestion": {
+          "title": "Suggestion",
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "location",
+        "explanation",
+        "suggestion"
+      ],
+      "title": "ReviewIssue",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "citation_checks": {
+      "items": {
+        "$ref": "#/$defs/CitationCheck"
+      },
+      "title": "Citation Checks",
+      "type": "array"
+    },
+    "claims": {
+      "items": {
+        "$ref": "#/$defs/Claim"
+      },
+      "title": "Claims",
+      "type": "array"
+    },
+    "handoffs": {
+      "items": {
+        "$ref": "#/$defs/HandoffProposal"
+      },
+      "title": "Handoffs",
+      "type": "array"
+    },
+    "issues": {
+      "items": {
+        "$ref": "#/$defs/ReviewIssue"
+      },
+      "title": "Issues",
+      "type": "array"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "unsupported_claims": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unsupported Claims",
+      "type": "array"
+    }
+  },
+  "required": [
+    "summary",
+    "claims",
+    "limitations",
+    "issues"
+  ],
+  "title": "CriticalReviewerOutput",
+  "type": "object"
+}

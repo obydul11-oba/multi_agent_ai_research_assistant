@@ -5,3 +5,12 @@ rw:
     limits:
       register-per-ip: 100000
       login-per-ip: 100000
+  internal:
+    auth:
+      issuers:
+        # TEST-ONLY public key (src/test/resources/internal-auth/README.txt)
+        ci-publisher: |
+          -----BEGIN PUBLIC KEY-----
+          MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE71tlrFOMZTgNkK2cwjvO8iKQOwJn
+          bG40mGEyookzsZwn6+p9YltdUFvBhw6jLSIxiE3ZWKFusEellkm+Q3N+yQ==
+          -----END PUBLIC KEY-----

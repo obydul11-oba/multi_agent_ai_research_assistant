@@ -1,0 +1,39 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "dimensions": {
+      "default": [
+        "methodology",
+        "dataset",
+        "results",
+        "limitations"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "title": "Dimensions",
+      "type": "array"
+    },
+    "document_ids": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 30,
+      "minItems": 1,
+      "title": "Document Ids",
+      "type": "array"
+    },
+    "question": {
+      "maxLength": 4000,
+      "minLength": 10,
+      "title": "Question",
+      "type": "string"
+    }
+  },
+  "required": [
+    "question",
+    "document_ids"
+  ],
+  "title": "LiteratureReviewInput",
+  "type": "object"
+}

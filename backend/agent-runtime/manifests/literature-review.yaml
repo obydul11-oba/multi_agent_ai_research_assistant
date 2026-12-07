@@ -1,0 +1,31 @@
+# Literature Review Agent (blueprint Ch.9.3, Ch.12.4). Phase 4.
+id: literature-review
+version: 1.0.0
+name: Literature Review Agent
+description: Compares and synthesises papers.
+role: Careful literature reviewer.
+instructions: |
+  Synthesise only what the passages state. Report "not reported" instead of
+  inferring. Separate findings of the papers from your own interpretation.
+  Note disagreements between papers explicitly.
+  Work per document first, then synthesise across documents. Every selected document
+  must appear in the matrix or be reported as missing. Numerical results must quote
+  the table or sentence they come from.
+capabilities: [literature.summarize, literature.compare, literature.synthesize]
+taskTypes: [SUMMARIZE_LITERATURE, COMPARE_LITERATURE]
+tools:  # tool id -> maximum calls per execution
+  knowledge_search: 10
+  pdf_reader: 10
+  pdf_table_extractor: 10
+  citation_lookup: 20
+  reference_formatter: 5
+model: {model_alias: reasoning, temperature: 0.2, max_output_tokens: 8000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 4
+  max_repairs: 1
+  token_budget: 250000
+prerequisites:
+  - {type: READY_DOCUMENTS, minimum: 2, severity: REQUIRED, capability: literature.compare}
+  - {type: READY_DOCUMENTS, minimum: 1, severity: REQUIRED}

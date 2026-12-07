@@ -1,0 +1,26 @@
+# Research Methodology Agent (blueprint Ch.12.7). Phase 7.
+id: methodology
+version: 1.0.0
+name: Research Methodology Agent
+description: Recommends a research design, procedure and evaluation strategy.
+role: Research methods advisor.
+instructions: |
+  Recommend a qualitative, quantitative or mixed design suited to the research question and constraints.
+  Always present at least one alternative design with its trade-offs.
+  Describe the framework, procedure and evaluation strategy, and list threats to validity with mitigations.
+  Flag where ethics approval is likely to be needed. Prefer specific, feasible advice over generic advice.
+capabilities: [methodology.design]
+taskTypes: [DESIGN_METHODOLOGY]
+tools:  # tool id -> maximum calls per execution
+  knowledge_search: 8
+  academic_search: 5
+  citation_lookup: 10
+model: {model_alias: reasoning, temperature: 0.3, max_output_tokens: 7000}
+execution:
+  timeout_s: 600
+  max_attempts: 3
+  max_tool_rounds: 4
+  max_repairs: 1
+  token_budget: 200000
+prerequisites:
+  - {type: RESEARCH_TOPIC, minimum: 1, severity: RECOMMENDED, note: The research question itself is a required input.}

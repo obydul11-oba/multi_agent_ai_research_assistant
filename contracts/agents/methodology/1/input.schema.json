@@ -1,0 +1,44 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "constraints": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Constraints",
+      "type": "array"
+    },
+    "discipline": {
+      "maxLength": 200,
+      "minLength": 2,
+      "title": "Discipline",
+      "type": "string"
+    },
+    "ethical_considerations": {
+      "anyOf": [
+        {
+          "maxLength": 4000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Ethical Considerations"
+    },
+    "research_question": {
+      "maxLength": 4000,
+      "minLength": 10,
+      "title": "Research Question",
+      "type": "string"
+    }
+  },
+  "required": [
+    "research_question",
+    "discipline"
+  ],
+  "title": "MethodologyInput",
+  "type": "object"
+}

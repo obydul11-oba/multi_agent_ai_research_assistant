@@ -1,9 +1,12 @@
 # Secrets and local config
+.secrets/
 .env
 .env.*
 !.env.example
 *.pem
 *.key
+# TEST-ONLY keys for internal-API integration tests (see the README.txt beside them)
+!backend/api/src/test/resources/internal-auth/*.pem
 
 # Generated infra config
 infra/.generated/
