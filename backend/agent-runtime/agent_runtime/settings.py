@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None                            # openai_compatible only
     llm_api_key: str | None = None                             # openai_compatible only
 
+    # ---- Intent Analyzer (Ch.8.1): must answer inside the Core's 8 s read timeout ----
+    intent_timeout_s: float = Field(default=7.0, gt=0, le=8)
+
     # ---- Checkpoints (Ch.11.8, Ch.13.3): schema agent_rt under the rw_runtime role ----
     runtime_database_url: str | None = None
 

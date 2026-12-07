@@ -1,0 +1,67 @@
+# Keyword and phrase rules for intent analysis without a model (blueprint Ch.8.1 "Java rules fallback: keyword and
+# phrase mapping to capabilities"). Shared by the Java fallback (analyzerMode RULES_FALLBACK) and by the runtime's
+# fake LLM provider, so both read requests the same way. Names must exist in capabilities.yaml.
+#
+# Matching: the request is lower-cased; a pattern matches as a whole word or phrase, and a pattern ending in '*'
+# matches any word starting with it ("compar*" matches "compare", "comparison"). The rule whose first match comes
+# earliest in the request gives the primary intent; the other matched rules are secondary intents.
+# Capabilities of the primary rule get weight 1.0; those of secondary rules 0.5.
+version: 1
+
+rules:
+  - task_type: COMPARE_LITERATURE
+    capabilities: [literature.compare, literature.summarize]
+    patterns: [compar*, contrast*, versus, vs, differences between, how do the papers differ, side by side]
+  - task_type: SUMMARIZE_LITERATURE
+    capabilities: [literature.summarize, literature.synthesize]
+    patterns: [summar*, synthes*, literature review, review of the literature, overview of my papers,
+               key findings, main findings, what do my papers say, what do the papers say]
+  - task_type: IDENTIFY_GAPS
+    capabilities: [gap.identify]
+    patterns: [gap, gaps, what is missing, what's missing, still missing, unexplored, understudied, under-studied,
+               open problems, open questions, future work, not been studied, limitations of the field]
+  - task_type: DISCOVER_PAPERS
+    capabilities: [paper.search, paper.metadata]
+    patterns: [find papers, search for papers, find articles, find studies, related work, recent papers,
+               recent studies, relevant papers, relevant literature, literature search,
+               search the literature]
+  - task_type: EXPLORE_TOPIC
+    capabilities: [topic.explore, paper.search]
+    patterns: [explore the topic, explore the field, research landscape, landscape of, map the field,
+               state of the art, subtopics, sub-areas, overview of the field]
+  - task_type: FORMULATE_QUESTIONS
+    capabilities: [question.formulate]
+    patterns: [research question, research questions, refine my question, formulate a question]
+  - task_type: DEVELOP_HYPOTHESES
+    capabilities: [hypothesis.develop, question.formulate]
+    patterns: [hypothes*, testable prediction*]
+  - task_type: DESIGN_METHODOLOGY
+    capabilities: [methodology.design]
+    patterns: [methodolog*, research design, study design, sampling strategy, data collection plan, how should i study]
+  - task_type: FIND_DATASETS
+    capabilities: [dataset.search, dataset.evaluate]
+    patterns: [dataset, datasets, data set, data sets, data repository, benchmark data, open data, corpus]
+  - task_type: EVALUATE_DATASETS
+    capabilities: [dataset.evaluate]
+    patterns: [dataset licen*, data licen*, dataset quality, suitable dataset, evaluate the dataset]
+  - task_type: ANALYZE_STATISTICS
+    capabilities: [stats.recommend_test, stats.compute, viz.generate]
+    patterns: [statistic*, t-test, anova, regression, chi-square, significance, p-value, p value, correlation,
+               effect size, power analysis, analyse my data, analyze my data, my data, csv, chart, plot]
+  - task_type: DESIGN_EXPERIMENT
+    capabilities: [experiment.design, stats.recommend_test]
+    patterns: [experiment, experiments, experimental design, control group, ablation, a/b test]
+  - task_type: DRAFT_WRITING
+    capabilities: [writing.draft]
+    patterns: [draft, write, writing, abstract, introduction section, related work section, discussion section,
+               literature review section, manuscript]
+  - task_type: REVISE_WRITING
+    capabilities: [writing.revise]
+    patterns: [revise, rewrite, rephrase, proofread, polish, edit my, improve my text, improve the text]
+  - task_type: REVIEW_PAPER
+    capabilities: [review.critique]
+    patterns: [critique, critically review, peer review, review my paper, review my draft, weaknesses, strengths and
+               weaknesses, feedback on my]
+  - task_type: VERIFY_CITATIONS
+    capabilities: [citation.verify, paper.metadata]
+    patterns: [citation, citations, reference list, references, bibliography, doi, dois, check my references]

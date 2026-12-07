@@ -1,21 +1,31 @@
-"""Runtime API (FastAPI): health, manifest listing; intent analysis (U08) and embeddings (U10) are added later.
+"""Runtime API (FastAPI): health, manifest listing, intent analysis (U08); embeddings (U10) are added later.
 
 Internal only (Ch.7.2, Ch.19.4): the public proxy never routes here, and every non-health route needs a Core service
 token. Run with: ``uv run uvicorn agent_runtime.api.app:app --port 8000``.
 """
+import asyncio
+import logging
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from agent_runtime.api.auth import ServiceCaller
+from agent_runtime.intent.analyzer import IntentAnalyzer, IntentError
+from agent_runtime.llm.factory import build_llm_gateway
 from agent_runtime.orchestrator.bootstrap import build_agent_registry
 from agent_runtime.registry.agent_registry import AgentRegistry
+from agent_runtime.schemas.intent import IntentRequest
 from agent_runtime.settings import Settings, get_settings
 
+log = logging.getLogger("agent_runtime.api")
 
-def create_app(settings: Settings | None = None, registry: AgentRegistry | None = None) -> FastAPI:
+
+def create_app(settings: Settings | None = None, registry: AgentRegistry | None = None,
+               analyzer: IntentAnalyzer | None = None) -> FastAPI:
     app = FastAPI(title="agent-runtime", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings or get_settings()
     app.state.registry = registry if registry is not None else build_agent_registry()
+    app.state.analyzer = analyzer or IntentAnalyzer(build_llm_gateway(app.state.settings))
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):  # never leak internals (mirrors the Core's problem format)
@@ -37,6 +47,20 @@ def create_app(settings: Settings | None = None, registry: AgentRegistry | None 
     async def manifests(caller: ServiceCaller) -> dict:
         """Agent versions deployed in this runtime, with hashes and schemas (Ch.7.2, Ch.9.4)."""
         return {"items": app.state.registry.manifests()}
+
+    @app.post("/internal/v1/intent/analyze")
+    async def analyze(req: IntentRequest, caller: ServiceCaller) -> JSONResponse:
+        """Structured intent and ordinal relevance (Ch.8.1). Answers inside the Core's 8 s read timeout or fails,
+        and the Core then uses its rules fallback."""
+        try:
+            async with asyncio.timeout(app.state.settings.intent_timeout_s):
+                result = await app.state.analyzer.analyze(req)
+        except (TimeoutError, IntentError) as e:
+            log.warning("intent analysis failed: %s", type(e).__name__)
+            return JSONResponse(status_code=503, content={
+                "type": "urn:rw:error:INTENT_UNAVAILABLE", "status": 503, "code": "INTENT_UNAVAILABLE",
+                "detail": "intent analysis did not complete; use the rules fallback"})
+        return JSONResponse(content=result.model_dump(mode="json", by_alias=True))
 
     return app
 

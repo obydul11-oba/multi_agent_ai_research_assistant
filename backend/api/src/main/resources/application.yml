@@ -65,6 +65,14 @@ rw:
     wait-for-user: 7d
     reconcile-after: 2m
     max-streams-per-user: 5
+  runtime:
+    # The Python runtime's internal API (Ch.19.4): intent analysis now, embeddings from U10. Calls carry a Core
+    # service token (iss core-api, aud agent-runtime) signed with rw.core.private-key.
+    base-url: ${RUNTIME_URL:http://localhost:8000}
+    connect-timeout: 2s
+    read-timeout: 8s          # Ch.8 Figure 5 "Intent Analyzer responds in 8 s?"
+  recommendation:
+    per-user-per-hour: ${RW_RECOMMENDATIONS_PER_HOUR:30}
   session:
     # The rw_session cookie is built in SecurityConfig (HttpOnly, SameSite=Lax). Browsers accept Secure cookies on
     # http://localhost; set false only for another plain-HTTP dev host.

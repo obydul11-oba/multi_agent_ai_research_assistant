@@ -64,6 +64,10 @@ scripts/run-api.sh                      # terminal 1 (creates dev service keys i
 scripts/publish-catalog.sh --activate   # terminal 2
 ```
 
+Ask for agent recommendations (Workflow B): with the API and `scripts/run-runtime.sh` running and the catalog
+activated, `scripts/smoke-recommendations.py` ranks agents for a sample request. Without the runtime the API falls
+back to keyword rules (`--fallback`).
+
 Run an agent end to end (fake LLM, no keys): with the API running and the catalog activated,
 
 ```bash

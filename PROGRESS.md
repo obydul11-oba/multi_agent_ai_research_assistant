@@ -15,7 +15,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U05 | Python runtime foundation | DONE |
 | U06 | Execution backend | DONE |
 | U07 | End-to-end worker | DONE |
-| U08 | Recommendation engine | TODO |
+| U08 | Recommendation engine | DONE |
 | U09 | Documents and storage | TODO |
 | U10 | Ingestion pipeline | TODO |
 | U11 | Knowledge Hub | TODO |
@@ -30,8 +30,8 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 142 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 90 passed (`cd backend/agent-runtime && uv run pytest`);
+**Test suites (2026-12-08, Docker available):** Java 163 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 104 passed (`cd backend/agent-runtime && uv run pytest`);
 `uv run lint-imports`: 3 contracts kept.
 
 ## U00: Environment and repository bootstrap
@@ -448,6 +448,71 @@ scripts/smoke-e2e-worker.py                 # terminal 3: live Workflow C
 
 **Next unit**: U08, recommendation engine.
 
+## U08: Recommendation engine
+
+**Built** (blueprint Ch.8.1, Ch.10, Ch.19.4 intent, Ch.20.6, Ch.27.2 Workflow B)
+- `contracts/intent-rules.yaml`: keyword and phrase rules mapping requests to task types and capabilities (whole
+  words, `prefix*`, earliest match is the primary intent; weights 1.0 primary, 0.5 secondary). One file for the
+  Core's rules fallback and the runtime's fake provider (D30).
+- Runtime: `POST /internal/v1/intent/analyze` (Core service token; 7 s budget inside the Core's 8 s timeout, else
+  503 INTENT_UNAVAILABLE). `intent/analyzer.py` prompts with the closed vocabulary and the agent cards, treats the
+  request as untrusted data, allows one repair, then discards unknown capabilities, task types and agents, clamps
+  relevance to 0-3 and cuts rationales to 300 plain characters. The response is the blueprint's shape (`intent`,
+  `relevance`, `rationales`) plus the call's `usage` (D27). With `LLM_PROVIDER=fake` the analyzer answers from the
+  shared rules (`intent/fake_rules.py`), so the whole flow runs keyless.
+- Core `recommendation` module:
+  - `RecommendationScorer` exactly as Ch.10.7 (score-v1, gates, bands, at most four, ties on agent id).
+  - `AnalyzedIntent` re-checks every analyzer name against the vocabulary and the candidate agents (defence in
+    depth); `IntentRules` is the rules fallback (analyzerMode RULES_FALLBACK, L = 0, so the maximum is 0.75).
+  - `RecommendationPlanner`: task-type match T, readiness R from prerequisites that apply to the request (unconditional
+    or tied to a requested capability), missing prerequisites with `required`, `present`, `severity`, the UI
+    `action` and the manifest `note`; the Ch.10.5 explanation (template from the score terms, then the analyzer's
+    rationale unless it mentions a capability the agent lacks); the suggested order from intent dependencies; the
+    intent summary from task-type labels.
+  - `RecommendationService`: Editor on an active project, 10-4000 characters, 30 requests per user per hour (429 with
+    Retry-After), enabled published agents and project counts, analyzer call outside any transaction, then request,
+    items and `llm_usage` (purpose `intent`) in one transaction. Out of scope: the request is stored and 422
+    OUT_OF_SCOPE carries the explanation and `requestId` (D26). Nothing is executed (ArchUnit: recommendation never
+    depends on execution); selection is recorded when an execution cites the recommendation (U06).
+  - API: `POST /projects/{id}/recommendations` (201 + Location), `GET .../recommendations/{requestId}` (Viewer),
+    `POST .../items/{recommendationId}/dismiss` (204; 409 ALREADY_DECIDED). Cards show band, components and reasons,
+    never the score (Ch.10.3).
+- `agent/repository/AgentRuntimeClient`: JDK HTTP client (2 s connect, 8 s read) with a fresh Core service token per
+  call (ES256, `iss=core-api`, `aud=agent-runtime`, 60 s) (D29). `common/repository/CoreKeys` now holds the Core key
+  pair for both grant tokens and service tokens. `ApiException.with(...)` adds problem extension members.
+- `evals/recommendation/requests.yaml`: 25 labelled requests (A39); both rule implementations are tested against it.
+- `scripts/smoke-recommendations.py` (live Workflow B, analyzer or `--fallback`).
+
+**Tests**: Java 163 (was 142): `RecommendationScorerTest` (worked example 0.9100 STRONG / 0.4067 POSSIBLE / gated,
+fallback cap 0.75, relevance gate, four and ties), `IntentRulesTest` (worked-example weights, words and prefixes,
+labelled set), `RecommendationPlannerTest` (cards, reasons, prerequisites and actions, capability-tied
+prerequisite, rationale filter, out of scope, name checks, dependency order), `RecommendationIntegrationTest` (8:
+analyzer mode end to end including the service token the runtime receives, stored scores and usage, no execution;
+analyzer output checked again; rules fallback and empty list; 422 OUT_OF_SCOPE with stored request; dismiss and 409;
+selection through an execution; validation and roles; rate limit). The isolation suite covers the 3 new routes.
+Python 104 (was 90): `test_intent.py` (14: rules, labelled set, fake analyzer, out of scope, restriction, plain
+rationales, repair, untrusted data, endpoint auth, shape, size limit, timeout 503).
+
+**Verified live** (Compose stack, real published catalog, `LLM_PROVIDER=fake`): with the runtime up,
+`smoke-recommendations.py` passed 13/13: analyzerMode LLM; literature-review STRONG (coverage 0.8, relevance 1.0),
+research-gap POSSIBLE (0.2, 0.667, readiness 0.5, APPROVED_FINDINGS with its note); intent summary; no score in the
+body; nothing ran; one `llm_usage` row; dismiss 204 then 409; the pasta request 422 OUT_OF_SCOPE. With the runtime
+stopped, `--fallback` passed 11/11: RULES_FALLBACK, literature-review POSSIBLE (L = 0), no usage row, the
+unrecognised request an empty list.
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh                          # terminal 1
+scripts/run-runtime.sh                      # terminal 2 (intent analysis)
+scripts/publish-catalog.sh --activate       # once
+scripts/smoke-recommendations.py            # analyzer mode; stop the runtime and add --fallback for the rules
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
+**Next unit**: U09, documents and storage.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -476,6 +541,11 @@ scripts/smoke-e2e-worker.py                 # terminal 3: live Workflow C
 | D23 | U06 | The worker events callback accepts only `execution.stage` and `execution.tool` | Status, question and error events are written by the Core from its own state changes, so the log cannot contradict the state |
 | D24 | U07 | Lexical knowledge search matches ANY query term (OR of the stemmed terms, ranked by `ts_rank_cd`), not all of them (`plainto_tsquery`) | Agent questions are long sentences; AND semantics found nothing for most of them. Ranking and RRF keep the best matches first |
 | D25 | U07 | Tool-call logs for tools outside the grant (always DENIED) are logged by the worker but not sent to the Core | The Core stores only calls to granted tools (U06); the call never ran |
+| D26 | U08 | Out of scope: the request is stored and answered with 422 OUT_OF_SCOPE (Ch.20.6, Ch.27.2), whose problem body carries the explanation and `requestId`; Ch.8.1's "no recommendations and a short explanation" is that body. The rules fallback never declares a request out of scope: no match gives 201 with an empty list | The chapters disagree on the status; 422 matches the API spec and Workflow B, and storing the request keeps it for evaluation (Ch.10.8) |
+| D27 | U08 | The model is asked for `ratings: [{agentId, relevance, rationale}]`; the endpoint turns them into the blueprint's `relevance` and `rationales` maps and adds `usage` and `intent.outOfScopeReason` | A closed JSON schema (needed for structured outputs) cannot express a map keyed by agent id; usage feeds `llm_usage` (Workflow B) |
+| D28 | U08 | Recommendation responses add `ambiguities`, per-card `userDecision`, and `action`/`note` on missing prerequisites; the score is not returned | The UI asks one clarifying question and offers a fix action (Ch.8.1, Ch.10.4); "never a percentage" (Ch.10.3) |
+| D29 | U08 | The Core's runtime client uses the JDK HTTP client in `agent/repository` and real ES256 service tokens, not Spring `RestClient` with a static token (Appendix D) | ArchUnit keeps Spring's web stack out of the data layer; Appendix D marks the token as illustrative |
+| D30 | U08 | The fallback's keyword rules live in `contracts/intent-rules.yaml` and also drive the fake LLM provider's intents | Ch.8.1 names the fallback but not its rules; one shared file keeps Java and Python identical and lets the keyless setup exercise analyzer mode |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -515,6 +585,11 @@ scripts/smoke-e2e-worker.py                 # terminal 3: live Workflow C
 | A32 | U07 | Usage and tool logs are flushed with each heartbeat and before the result. If a flush fails they are kept and sent again; a request that succeeded but whose reply was lost can therefore count usage twice (A27). |
 | A33 | U07 | A 4xx on claim or result (a bug, not a transient fault) is not retried: claim -> dead letter; result -> acknowledged and left to the Core's sweeper. |
 | A34 | U07 | Worker settings: concurrency 4, heartbeat 15 s, result retry window 10 min, reclaim after 120 s idle (`WORKER_*`). The worker id defaults to `<hostname>-<pid>`, so a restarted worker is a new consumer and takes over its old entries by XAUTOCLAIM. |
+| A35 | U08 | Recommendation rate limit: 30 requests per user per hour (`RW_RECOMMENDATIONS_PER_HOUR`); the blueprint asks for a per-user limit without a number. |
+| A36 | U08 | Intent calls are stored in `llm_usage` with purpose `intent`, no execution, cost 0 until model prices are configured (A23); they count toward the daily cost cap like agent usage. |
+| A37 | U08 | Readiness uses prerequisites that are unconditional or tied to a requested capability; `DATA_FILE` counts 0 until tabular uploads exist (Phase 7). A rationale "mentions a capability the agent lacks" when it contains that capability's id or vocabulary label. |
+| A38 | U08 | The `intent` column stores the checked intent plus `relevance`, `rationales`, `intentSummary` and `suggestedOrder`, so a stored request can be shown and evaluated without recomputing. Requests and their items are visible to every project member (Viewer), as Ch.20.6 states. |
+| A39 | U08 | The labelled set starts with 25 requests (`evals/recommendation/requests.yaml`). Growing it to 150+, the evaluation runner and the Ch.29 targets (top-1 >= 85 %, recall@3 >= 95 %, false recommendations <= 5 %) belong to U21; measuring them needs a real model, since the fake analyzer equals the rules. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -530,7 +605,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | U11/U12 |
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
-| Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | U08 |
+| Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | Decided in U08 (D26) |
 | Active quota counts CREATED/QUEUED/RUNNING; `ix_exec_active` also includes WAITING_FOR_USER | Decided in U06 (A22) |
 | Per-conversation one-active-execution limit missing from the example service | Done in U06 (A22) |
 | Appendix D `pom.xml` says Java 21 + Boot 4.1.3; stack says Java 25 + Boot 4.2 | Decided in U01: 25 + 4.2.0 (D7) |

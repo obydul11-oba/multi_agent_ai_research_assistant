@@ -65,7 +65,12 @@ class ProjectIsolationIntegrationTest {
             new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/cancel", null),
             new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/answer", "{\"answer\":\"x\"}"),
             new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/resume", null),
-            new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/output/reuse", "{\"decision\":\"APPROVE\"}"));
+            new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/output/reuse", "{\"decision\":\"APPROVE\"}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/recommendations",
+                    "{\"requestText\":\"Compare the canary papers please\"}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/recommendations/{requestId}", null),
+            new Route(HttpMethod.POST,
+                    "/api/v1/projects/{projectId}/recommendations/{requestId}/items/{recommendationId}/dismiss", null));
 
     /**
      * Id-bearing routes that are not tenant data, so the two-user check does not apply. Each needs a reason.
@@ -85,6 +90,8 @@ class ProjectIsolationIntegrationTest {
     String noteId;
     String conversationId;
     String executionId;
+    String requestId;
+    String recommendationId;
     @Autowired ai.researchworkspace.agent.service.AgentCatalogService catalog;
 
     @BeforeEach
@@ -111,6 +118,20 @@ class ProjectIsolationIntegrationTest {
                                 + "\",\"input\":{\"question\":\"canary-7f3a question\",\"document_ids\":[\"" + doc + "\"]}}"))
                 .andExpect(status().isAccepted()).andReturn();
         executionId = JsonPath.read(exec.getResponse().getContentAsString(), "$.executionId");
+        // A stored recommendation request with one item (Ch.20.6).
+        requestId = UUID.randomUUID().toString();
+        jdbc.sql("""
+                INSERT INTO recommendation_requests (id, project_id, user_id, request_text, intent, analyzer_mode,
+                    scoring_version)
+                VALUES (cast(:r AS uuid), cast(:p AS uuid), :u, 'canary-7f3a request', '{}', 'LLM', 'score-v1')
+                """).param("r", requestId).param("p", projectId).param("u", owner.id()).update();
+        recommendationId = jdbc.sql("""
+                INSERT INTO recommendations (project_id, request_id, agent_id, agent_version_id, rank, score,
+                    match_band, score_components, reason)
+                SELECT cast(:p AS uuid), cast(:r AS uuid), a.id, a.current_version_id, 1, 0.9, 'STRONG', '{}', 'canary'
+                FROM agents a WHERE a.id = 'test-review'
+                RETURNING id::text
+                """).param("p", projectId).param("r", requestId).query(String.class).single();
     }
 
     String create(SignedIn user, String name) throws Exception {
@@ -122,7 +143,8 @@ class ProjectIsolationIntegrationTest {
 
     String fill(String template) {
         return template.replace("{projectId}", projectId).replace("{noteId}", noteId)
-                .replace("{conversationId}", conversationId).replace("{executionId}", executionId);
+                .replace("{conversationId}", conversationId).replace("{executionId}", executionId)
+                .replace("{requestId}", requestId).replace("{recommendationId}", recommendationId);
     }
 
     void cancelSetUpExecution() throws Exception {
@@ -176,6 +198,10 @@ class ProjectIsolationIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.messageCount").value(0));
         assertThat(jdbc.sql("SELECT count(*) FROM agent_executions WHERE project_id = :p")
                 .param("p", UUID.fromString(projectId)).query(Long.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM recommendation_requests WHERE project_id = :p")
+                .param("p", UUID.fromString(projectId)).query(Long.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT user_decision FROM recommendations WHERE id = cast(:i AS uuid)")
+                .param("i", recommendationId).query(String.class).single()).isEqualTo("PENDING");
         // The outsider's list does not contain it, and the canary appears nowhere in their responses.
         String list = mvc.perform(outsider.apply(get("/api/v1/projects"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

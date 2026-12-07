@@ -49,7 +49,7 @@ name = "Three layers: presentation -> business -> data"
 type = "layers"
 layers = [
     "agent_runtime.api | agent_runtime.catalog.publish",   # presentation: HTTP API, publisher CLI
-    "agent_runtime.orchestrator",                          # business: engine, worker, bootstrap, checkpoints
+    "agent_runtime.orchestrator : agent_runtime.intent",   # business: engine, worker, checkpoints; intent analyzer
     "agent_runtime.catalog.manifests",                     # business: manifest loading and validation
     "agent_runtime.agents : agent_runtime.registry : agent_runtime.tools",  # business: agents, registries, tools
     "agent_runtime.llm : agent_runtime.core : agent_runtime.queue",  # data: LLM providers, Core API, Redis stream
@@ -67,5 +67,5 @@ forbidden_modules = ["httpx", "httpx2", "anthropic", "psycopg", "psycopg_pool", 
 name = "Only the orchestrator imports LangGraph (ADR-003: keep it behind the ExecutionEngine)"
 type = "forbidden"
 source_modules = ["agent_runtime.agents", "agent_runtime.tools", "agent_runtime.registry", "agent_runtime.llm",
-                  "agent_runtime.api", "agent_runtime.catalog", "agent_runtime.schemas"]
+                  "agent_runtime.api", "agent_runtime.catalog", "agent_runtime.schemas", "agent_runtime.intent"]
 forbidden_modules = ["langgraph"]

@@ -132,11 +132,12 @@
         <directory>src/main/resources</directory>
       </resource>
       <resource>
-        <!-- Closed capability vocabulary shared with the Python runtime (Ch.9.6) -->
+        <!-- Closed capability vocabulary and intent rules shared with the Python runtime (Ch.8.1, Ch.9.6) -->
         <directory>${project.basedir}/../../contracts</directory>
         <targetPath>contracts</targetPath>
         <includes>
           <include>capabilities.yaml</include>
+          <include>intent-rules.yaml</include>
         </includes>
       </resource>
       <resource>

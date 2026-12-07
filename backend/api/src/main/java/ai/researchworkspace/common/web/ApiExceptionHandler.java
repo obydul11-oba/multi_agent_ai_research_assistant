@@ -41,6 +41,9 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Object> handleApi(ApiException ex) {
         ResponseEntity<Object> response = problem(HttpStatusCode.valueOf(ex.status()), ex.code(), ex.getMessage(), null);
+        if (response.getBody() instanceof ProblemDetail body) {
+            ex.properties().forEach(body::setProperty);
+        }
         if (ex instanceof RateLimitedException limited) {
             return ResponseEntity.status(response.getStatusCode())
                     .header(HttpHeaders.RETRY_AFTER, Long.toString(limited.retryAfterSeconds()))

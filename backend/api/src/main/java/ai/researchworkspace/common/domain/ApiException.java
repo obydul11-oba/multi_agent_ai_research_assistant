@@ -1,5 +1,8 @@
 package ai.researchworkspace.common.domain;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -10,6 +13,7 @@ import java.util.Objects;
 public class ApiException extends RuntimeException {
     private final int status;
     private final String code;
+    private final Map<String, Object> properties = new LinkedHashMap<>();
 
     public ApiException(int status, String code, String message) {
         super(message);
@@ -23,6 +27,14 @@ public class ApiException extends RuntimeException {
     public int status() { return status; }
 
     public String code() { return code; }
+
+    /** Adds an extension member to the problem body (RFC 9457 section 3.2), e.g. the id of a stored request. */
+    public ApiException with(String name, Object value) {
+        properties.put(name, value);
+        return this;
+    }
+
+    public Map<String, Object> properties() { return Collections.unmodifiableMap(properties); }
 
     public static ApiException notFound(String message) {
         return new ApiException(404, ErrorCodes.NOT_FOUND, message);

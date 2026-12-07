@@ -53,6 +53,42 @@ public final class TestAgents {
                 .param("v", v).param("e", enabled).param("a", agentId).update();
     }
 
+    /**
+     * An enabled agent with the given capabilities, task types and prerequisites (JSON), on the Literature Review
+     * contract schemas. Created once per id; later calls re-enable it.
+     */
+    public static void agent(JdbcClient jdbc, AgentCatalogService catalog, String agentId, String description,
+                             java.util.List<String> capabilities, java.util.List<String> taskTypes,
+                             String prerequisites) {
+        jdbc.sql("INSERT INTO agents (id, name, description) VALUES (:a, :a, :d) ON CONFLICT (id) DO NOTHING")
+                .param("a", agentId).param("d", description).update();
+        UUID v = jdbc.sql("SELECT id FROM agent_versions WHERE agent_id = :a AND version = '1.0.0'")
+                .param("a", agentId).query(UUID.class).optional().orElseGet(() -> {
+                    UUID id = jdbc.sql("""
+                            INSERT INTO agent_versions (agent_id, version, status, role, instructions, input_schema,
+                                output_schema, model_config, execution_config, prerequisites, manifest_sha256,
+                                task_types, published_at)
+                            VALUES (:a, '1.0.0', 'PUBLISHED', 'tester', 'test', cast(:in AS jsonb),
+                                cast(:out AS jsonb), '{"model_alias":"fast"}',
+                                '{"timeout_s":600,"max_attempts":3,"token_budget":250000}', cast(:pre AS jsonb),
+                                repeat('c', 64), cast(:types AS text[]), now())
+                            RETURNING id
+                            """).param("a", agentId)
+                            .param("in", read("contracts/agents/literature-review/1/input.schema.json"))
+                            .param("out", read("contracts/agents/literature-review/1/output.schema.json"))
+                            .param("pre", prerequisites).param("types", "{" + String.join(",", taskTypes) + "}")
+                            .query(UUID.class).single();
+                    for (String c : capabilities) {
+                        jdbc.sql("INSERT INTO agent_version_capabilities (agent_version_id, capability) VALUES (:v, :c)")
+                                .param("v", id).param("c", c).update();
+                    }
+                    return id;
+                });
+        jdbc.sql("UPDATE agents SET current_version_id = :v, enabled = true WHERE id = :a")
+                .param("v", v).param("a", agentId).update();
+        catalog.invalidate();
+    }
+
     /** A document row in the given status (ingestion is U10; tests only need the status). */
     public static UUID document(JdbcClient jdbc, UUID projectId, UUID userId, String status) {
         return jdbc.sql("""
