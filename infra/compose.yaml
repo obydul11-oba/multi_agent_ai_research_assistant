@@ -1,0 +1,63 @@
+# Local development services (blueprint Ch.30.3). Application containers are added in later units.
+# Run from the repo root:  docker compose --env-file .env -f infra/compose.yaml up -d
+name: ${COMPOSE_PROJECT_NAME:-rw}
+
+services:
+  postgres:
+    # PostgreSQL 18 + pgvector 0.8.7 (blueprint ADR-004 requires pgvector >= 0.8.2)
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:8.12.1
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  storage:
+    # S3-compatible object storage. SeaweedFS, not MinIO (blueprint Ch.18.1).
+    image: chrislusf/seaweedfs:4.56
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    entrypoint: ["/bin/sh", "-c"]
+    # Writes the S3 identity file from env (keeps secrets out of Git), then starts an all-in-one server.
+    command:
+      - >
+        printf '{"identities":[{"name":"rw","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json &&
+        exec /usr/bin/weed server -dir=/data -ip=storage -ip.bind=0.0.0.0
+        -master.volumeSizeLimitMB=256 -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    ports:
+      - "127.0.0.1:${S3_PORT:-8333}:8333"
+    volumes:
+      - storage:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pg: {}
+  redis: {}
+  storage: {}

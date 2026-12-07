@@ -1,0 +1,61 @@
+# Multi-Agent AI Research Workspace
+
+A web workspace where a researcher creates projects, uploads papers, receives explained agent recommendations,
+and runs specialised AI agents, one approved run at a time, against a shared, traceable body of project knowledge.
+
+The design is fixed by the blueprint in [`docs/architecture/blueprint-v1.0.pdf`](docs/architecture/blueprint-v1.0.pdf).
+[`SPEC_INDEX.md`](SPEC_INDEX.md) maps each build unit to the chapters it implements;
+[`PROGRESS.md`](PROGRESS.md) tracks status, run commands, deviations and assumptions.
+
+## Layout
+
+```
+frontend/                 Next.js web app (blueprint apps/web)
+backend/api/              Spring Boot modular monolith, system of record (apps/api)
+backend/agent-runtime/    Python runtime: agents, tools, ingestion (apps/agent-runtime)
+db/migration/             Flyway scripts
+contracts/                OpenAPI, stream message schemas, capability vocabulary
+infra/                    Docker Compose, Dockerfiles, observability
+evals/                    Labelled evaluation sets and runners
+docs/                     Blueprint, ADRs, runbooks, KEYS.md
+scripts/                  Developer scripts
+```
+
+## Prerequisites
+
+| Tool | Version | Notes |
+|---|---|---|
+| JDK | 25 (Temurin) | Installed in `~/.local/opt/jdk` by U00 |
+| Maven | 3.9+ | `~/.local/opt/maven` |
+| Python | 3.12+ via uv | `~/.local/bin/uv` |
+| Node.js / npm | current | system install |
+| Docker Engine + Compose plugin | current | needs sudo to install; see below |
+
+```bash
+source scripts/env.sh        # put JDK, Maven and uv on PATH for this shell
+scripts/check-env.sh         # verify everything is installed
+```
+
+Installing Docker on Ubuntu (once, needs your password):
+
+```bash
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
+sudo usermod -aG docker "$USER"    # then log out and back in (or run: newgrp docker)
+```
+
+## Local infrastructure
+
+```bash
+scripts/dev-up.sh            # creates .env from .env.example if missing; starts Postgres+pgvector, Redis, SeaweedFS
+scripts/smoke-infra.sh       # proves pgvector, Redis Streams and S3 storage work
+scripts/dev-down.sh          # stop (add --wipe to delete all local data)
+```
+
+| Service | Address (localhost only) |
+|---|---|
+| PostgreSQL 18 + pgvector 0.8.7 | `localhost:5432` |
+| Redis 8 | `localhost:6379` |
+| SeaweedFS S3 API | `http://localhost:8333` |
+
+No API keys are needed to run anything: the LLM and embeddings default to deterministic fakes.
+See [`docs/KEYS.md`](docs/KEYS.md).
