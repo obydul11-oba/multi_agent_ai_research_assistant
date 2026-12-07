@@ -1,0 +1,7 @@
+# Integration tests register and log in many users from one address; raise the per-IP limits so they do not
+# interfere. The per-account failure limit keeps its real default and is tested on its own.
+rw:
+  auth:
+    limits:
+      register-per-ip: 100000
+      login-per-ip: 100000

@@ -3,6 +3,7 @@ package ai.researchworkspace.common.service;
 import ai.researchworkspace.common.domain.AuditEvent;
 import ai.researchworkspace.common.repository.AuditRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -20,6 +21,15 @@ public class AuditService {
 
     @Transactional
     public long record(AuditEvent event) {
+        return repository.insert(event);
+    }
+
+    /**
+     * Commits in its own transaction, for events that must survive the caller's rollback, such as a permission
+     * denial that is followed by an exception (Ch.25.1 "Audit logging: permission denial").
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public long recordIndependently(AuditEvent event) {
         return repository.insert(event);
     }
 }

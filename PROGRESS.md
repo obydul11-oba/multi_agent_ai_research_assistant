@@ -10,7 +10,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U00 | Environment and repository bootstrap | PARTIAL: waiting for Docker install (needs sudo) |
 | U01 | Database and backend skeleton | PARTIAL: code done, 22 tests pass; 7 DB tests await Docker |
 | U02 | Authentication and users | PARTIAL: done and verified live over HTTP; 2 Testcontainers tests await Docker |
-| U03 | Projects, membership, access guard, notes | TODO |
+| U03 | Projects, membership, access guard, notes | PARTIAL: done and verified live (33 + 6 checks); 5 Testcontainers tests await Docker |
 | U04 | Agent registry and tool catalog | TODO |
 | U05 | Python runtime foundation | TODO |
 | U06 | Execution backend | TODO |
@@ -149,6 +149,53 @@ curl -i -H 'Content-Type: application/json' -d '{"email":"r@example.org","passwo
 
 **Next unit**: U03, projects, membership, access guard, notes.
 
+## U03: Projects, membership, access guard, notes
+
+**Built** (blueprint Ch.15.7, Ch.17.9, Ch.20.4, Ch.20.11 notes, App. D ProjectAccess)
+- `project.service.ProjectAccess`: the single guard for project-scoped work. Non-member or soft-deleted: 404
+  `NOT_FOUND` (never 403). Role too low: 403 `INSUFFICIENT_ROLE`. `requireActive` also gives 409 `PROJECT_ARCHIVED`.
+  Every denial is audited (`project.access` DENIED) in its own transaction (`AuditService.recordIndependently`).
+- Projects: `POST /api/v1/projects` (201, Location, ETag; OWNER membership in the same transaction; at most 100
+  owned projects, 409 `PROJECT_LIMIT`, serialised by an advisory lock), `GET /projects` (keyset pagination
+  `limit`/`cursor`, `status` filter; default ACTIVE + ARCHIVED), `GET /projects/{id}` (Viewer; counts of documents,
+  approved findings, sources, notes; ETag), `PATCH /projects/{id}` (Editor, ACTIVE, `If-Match` required: 428 if
+  missing, 412 `VERSION_CONFLICT` if stale; empty string clears an optional field), `POST /archive`, `POST /unarchive`
+  (Owner; archive refused with 409 `ACTIVE_EXECUTIONS`), `DELETE /projects/{id}` (Owner, `confirmName` must match
+  exactly else 400 `CONFIRMATION_MISMATCH`; 202 `PENDING_DELETION` + `purgeAfter` = deletion + 30 days).
+- Notes: `POST/GET /projects/{id}/notes`, `GET/PATCH/DELETE /notes/{noteId}`; Viewer reads, Editor writes on ACTIVE
+  projects; `visibleToAgents` defaults true; optional `messageRefId` must be a message of the same project.
+- `common`: `Page` (limit 1-100, default 20), `Cursor` (opaque keyset cursor, microsecond-exact), `Preconditions`
+  (If-Match / ETag), `AuditService.recordIndependently`.
+- `auth.service.AuthLimits` (`rw.auth.limits.*`): auth rate limits are now configurable; defaults unchanged.
+  `src/test/resources/application-test.yml` raises the per-IP limits for integration tests.
+- `scripts/smoke-api-projects.py`: stdlib-only smoke test against any running API.
+
+**Tests**: 102 total, 88 pass without Docker, 14 skipped (Testcontainers).
+- `ProjectAccessTest` (11, incl. the 9-cell role matrix), `ProjectServiceTest` (10), `PreconditionsAndCursorTest` (3),
+  `ProjectWebTest` (12, real security chain, services mocked).
+- `ProjectIsolationIntegrationTest` (4, Testcontainers): `everyRouteWithAnIdIsInTheIsolationTable` compares the
+  registered handler mappings with the isolation table, so **any new route with an id fails the build until it is
+  added**; the outsider gets 404 on all 10 routes and changes nothing; cross-project note access; role matrix and
+  archived read-only; versioning, pagination, deletion.
+
+**Verified live without Docker** (same scratchpad Valkey + PostgreSQL 16 setup as U02): `smoke-api-projects.py` passed
+33/33 (all 10 routes 404 for the outsider, owner data untouched, list hides the project, 428/412/ETag, counts,
+disjoint pages, archive/409/unarchive, delete flow) and a role check passed 6/6 (viewer reads, cannot write; editor
+writes notes, cannot archive or delete; shared project appears in the viewer's list). Audit showed 11
+`project.access` DENIED rows (10 outsider routes + the owner's 404 on the deleted project).
+
+**Run and test**
+```bash
+source scripts/env.sh
+(cd backend/api && mvn -B test)
+scripts/dev-up.sh && scripts/run-api.sh        # in another terminal:
+scripts/smoke-api-projects.py http://localhost:8080
+```
+
+**U03 becomes DONE when** Docker is installed and `mvn -B test` reports 0 skipped.
+
+**Next unit**: U04, agent registry and tool catalog.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -162,6 +209,7 @@ curl -i -H 'Content-Type: application/json' -d '{"email":"r@example.org","passwo
 | D7 | U01 | Java 25 + Boot 4.2.0, not App. D's `pom.xml` (Java 21 + Boot 4.1.3) | Ch.18 recommends Java 25 and starting on 4.2 |
 | D8 | U02 | `users` uses `JdbcClient`, not JPA, although Ch.17.7 suggests JPA for ordinary aggregates | `citext` + `jsonb` columns and `ddl-auto=validate` make the JPA mapping fragile; JPA will be used where it fits cleanly |
 | D9 | U02 | CSRF token is returned unmasked (`CsrfTokenRequestAttributeHandler`), not Spring Security's default XOR-masked form | The SPA echoes the value from the JSON body; responses are same-origin JSON, so BREACH-style masking adds little |
+| D10 | U03 | `DELETE /projects/{id}` takes a JSON body (`confirmName`), as Ch.20.4 specifies, although some HTTP tooling drops DELETE bodies | Blueprint contract kept; the web client sends it |
 
 ## Assumptions
 
@@ -174,6 +222,11 @@ curl -i -H 'Content-Type: application/json' -d '{"email":"r@example.org","passwo
 | A6 | U02 | `EMAIL_TAKEN` returns 409 as Ch.20.3 specifies; the "generic message by email in production" variant waits for the email provider (A5). |
 | A7 | U02 | Allowed preference values: citationStyle apa/ieee/harvard/mla/chicago; languageLevel simple/standard/expert; answerLength short/medium/long. |
 | A8 | U02 | Client IP for rate limits is `request.getRemoteAddr()`; trusted forwarded headers are configured with the proxy in U21. |
+| A9 | U03 | Project limit: 100 owned, non-deleted projects per user (O-5 leaves quotas open). |
+| A10 | U03 | `ProjectRepository` reads `agent_executions`, `documents`, `research_findings`, `project_sources` for read-only counters and the active-execution check. Revisit in U06 (execution module may expose a query service instead). |
+| A11 | U03 | Member management (invite, change role, remove) is not built: sharing is post-MVP (FR-16 "P", Ch.32.2). The guard and schema already support all three roles. |
+| A12 | U03 | Project purge job (hard delete after 30 days, objects and checkpoints included, Ch.17.8) is deferred to U21. Soft-deleted projects are invisible to every route now. |
+| A13 | U03 | Archived projects: every read works; every write (PATCH, notes) gives 409 PROJECT_ARCHIVED. Unarchive and delete stay allowed for the owner. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units

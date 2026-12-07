@@ -32,6 +32,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 class AuthServiceTest {
     static final PasswordEncoder ENCODER = new PasswordConfig().passwordEncoder();
     static final PasswordPolicy POLICY = new PasswordPolicy();
+    static final AuthLimits LIMITS = AuthLimits.defaults();
     static final String PASSWORD = "correct horse battery staple";
     static final String HASH = ENCODER.encode(PASSWORD);
 
@@ -45,7 +46,7 @@ class AuthServiceTest {
         users = mock(UserService.class);
         audit = mock(AuditService.class);
         limiter = new InMemoryRateLimiter();
-        service = new AuthService(users, ENCODER, POLICY, limiter, audit);
+        service = new AuthService(users, ENCODER, POLICY, limiter, audit, LIMITS);
     }
 
     static User user(UserStatus status) {
@@ -88,7 +89,7 @@ class AuthServiceTest {
     @Test
     void registrationIsRateLimitedPerIp() {
         when(users.create(anyString(), anyString(), anyString())).thenReturn(Optional.empty());
-        for (int i = 0; i < AuthService.REGISTER_PER_IP; i++) {
+        for (int i = 0; i < LIMITS.registerPerIp(); i++) {
             assertThatThrownBy(() -> service.register("r@example.org", PASSWORD, "Rima", "1.2.3.4"))
                     .isInstanceOf(ApiException.class).isNotInstanceOf(RateLimitedException.class);
         }
@@ -126,7 +127,7 @@ class AuthServiceTest {
     @Test
     void fiveFailuresLockTheAccountEvenForTheRightPassword() {
         when(users.findByEmail("r@example.org")).thenReturn(Optional.of(user(UserStatus.ACTIVE)));
-        for (int i = 0; i < AuthService.FAILURES_PER_ACCOUNT; i++) {
+        for (int i = 0; i < LIMITS.failuresPerAccount(); i++) {
             String ip = "ip-" + i; // different addresses: the account limit applies across IPs
             assertThatThrownBy(() -> service.login("r@example.org", "wrong password value", ip))
                     .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(401));
@@ -138,7 +139,7 @@ class AuthServiceTest {
     @Test
     void successResetsTheFailureCounter() {
         when(users.findByEmail("r@example.org")).thenReturn(Optional.of(user(UserStatus.ACTIVE)));
-        for (int i = 0; i < AuthService.FAILURES_PER_ACCOUNT - 1; i++) {
+        for (int i = 0; i < LIMITS.failuresPerAccount() - 1; i++) {
             assertThatThrownBy(() -> service.login("r@example.org", "wrong password value", "ip"))
                     .isInstanceOf(ApiException.class);
         }
@@ -149,7 +150,7 @@ class AuthServiceTest {
     @Test
     void loginIsRateLimitedPerIp() {
         when(users.findByEmail(anyString())).thenReturn(Optional.empty());
-        for (int i = 0; i < AuthService.LOGIN_PER_IP; i++) {
+        for (int i = 0; i < LIMITS.loginPerIp(); i++) {
             String email = "user" + i + "@example.org";
             assertThatThrownBy(() -> service.login(email, PASSWORD, "9.9.9.9"))
                     .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(401));
