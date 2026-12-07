@@ -9,7 +9,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 |---|---|---|
 | U00 | Environment and repository bootstrap | PARTIAL: waiting for Docker install (needs sudo) |
 | U01 | Database and backend skeleton | PARTIAL: code done, 22 tests pass; 7 DB tests await Docker |
-| U02 | Authentication and users | TODO |
+| U02 | Authentication and users | PARTIAL: done and verified live over HTTP; 2 Testcontainers tests await Docker |
 | U03 | Projects, membership, access guard, notes | TODO |
 | U04 | Agent registry and tool catalog | TODO |
 | U05 | Python runtime foundation | TODO |
@@ -97,6 +97,58 @@ starts against the Compose database.
 
 **Next unit**: U02, authentication and users.
 
+## U02: Authentication and users
+
+**Built** (blueprint Ch.20.3, Ch.25.1, ADR-012)
+- Endpoints `POST /api/v1/auth/register` (201), `POST /auth/login` (200 + `rw_session` cookie + `csrfToken`),
+  `POST /auth/logout` (204), `GET /auth/me`, `PATCH /auth/me` (display name; known preference keys only).
+- Argon2id via `Argon2PasswordEncoder(16, 32, 1, 19 MiB, 2)` (OWASP minimum), with BouncyCastle 1.87; hashes are
+  upgraded on login if parameters change.
+- Password policy: 12-128 code points, not in a bundled breached list (46k entries of 12+ characters from SecLists
+  xato-net 1M, gzipped resource), must not contain the email's local part.
+- Server-side sessions in Redis (Spring Session, namespace `rw:session`), cookie `rw_session` HttpOnly, Secure,
+  SameSite=Lax; idle timeout 12 h; 7-day absolute timeout and immediate revocation of disabled accounts in
+  `ActiveSessionFilter`; session id rotated at login.
+- CSRF: session-stored token, plain (unmasked) value returned in login and `/me` bodies, sent back in `X-CSRF-Token`;
+  register and login are exempt. Deny-by-default authorisation; 401 `UNAUTHENTICATED` / 403 `CSRF_INVALID` or
+  `INSUFFICIENT_ROLE` as problem JSON (also for filter-level errors). CSP, nosniff, frame DENY, no-referrer headers.
+- Rate limits in Redis (`common.repository.RedisRateLimiter`, atomic Lua): register 10/IP/hour; login 30/IP/15 min;
+  5 failed logins per account per 15 min, then 429 with `Retry-After`. Failures for unknown email, wrong password
+  and disabled account give one identical 401 `BAD_CREDENTIALS`; unknown emails still run Argon2 against a dummy hash.
+- Audit rows: `auth.register`, `auth.login` (ALLOWED/DENIED with reason), `auth.logout`.
+- `user` module: `User`, `Preferences` (citationStyle, languageLevel, answerLength), `UserRepository` (JdbcClient),
+  `UserService`. `auth` module: `AuthService`, `PasswordPolicy`, `PasswordConfig`, `SecurityConfig`,
+  `SessionManager`, `ActiveSessionFilter`, `AuthController`.
+
+**Tests**: 61 total, 52 pass without Docker, 9 skipped (Testcontainers).
+- `AuthServiceTest` (9), `PasswordPolicyTest` (6), `PreferencesTest` (2): no infrastructure.
+- `AuthWebTest` (13): the real security filter chain over MockMvc with mocked services: CSRF required and forged
+  tokens rejected, session-id rotation, logout, disable revocation, 7-day expiry, 401 vs 403, headers, deny-by-default.
+- `AuthIntegrationTest` (2, Testcontainers PostgreSQL + Redis): full lifecycle, cookie attributes, `rw:session:*`
+  keys in Redis, audit trail, disabling revokes a live session. **Skipped until Docker exists.**
+
+**Verified live without Docker** (2026-12-07, ad hoc in the scratchpad, not committed): the packaged jar ran against
+Valkey 9.2.1 and PostgreSQL 16 + pgvector (pgserver binaries over TCP, schema applied by hand with a citext
+stand-in, Flyway off). curl confirmed register 201, breached password 400, duplicate 409, anonymous `/me` 401,
+bad login 401, login 200 with `Set-Cookie: rw_session=...; Secure; HttpOnly; SameSite=Lax`, `/me` 200, PATCH
+without CSRF 403, with CSRF 200, unknown preference 400, logout 204 and then 401, Argon2id `m=19456,t=2,p=1`
+in the DB, audit rows written, session stored as `rw:session:sessions:<id>` with TTL 43200 s, disabling the account
+revoked the session (401), 6th failed login 429 with `Retry-After: 900`.
+This run caught one bug, now fixed: Boot 4 renamed `spring.session.redis.namespace` to
+`spring.session.data.redis.namespace`.
+
+**Run and test**
+```bash
+source scripts/env.sh
+(cd backend/api && mvn -B test)
+scripts/dev-up.sh && scripts/run-api.sh
+curl -i -H 'Content-Type: application/json' -d '{"email":"r@example.org","password":"correct horse battery staple","displayName":"Rima"}' localhost:8080/api/v1/auth/register
+```
+
+**U02 becomes DONE when** Docker is installed and `mvn -B test` reports 0 skipped.
+
+**Next unit**: U03, projects, membership, access guard, notes.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -108,6 +160,8 @@ starts against the Compose database.
 | D5 | U01 | Each module is split into `web` / `service` / `repository` / `domain` sub-packages, so blueprint paths such as `project/ProjectAccess.java` become `project/service/ProjectAccess.java` | Three-layer rule from the master prompt |
 | D6 | U01 | `ApiException` carries the status as `int`, not Spring `HttpStatus` (blueprint App. D) | Business layer must not import HTTP types |
 | D7 | U01 | Java 25 + Boot 4.2.0, not App. D's `pom.xml` (Java 21 + Boot 4.1.3) | Ch.18 recommends Java 25 and starting on 4.2 |
+| D8 | U02 | `users` uses `JdbcClient`, not JPA, although Ch.17.7 suggests JPA for ordinary aggregates | `citext` + `jsonb` columns and `ddl-auto=validate` make the JPA mapping fragile; JPA will be used where it fits cleanly |
+| D9 | U02 | CSRF token is returned unmasked (`CsrfTokenRequestAttributeHandler`), not Spring Security's default XOR-masked form | The SPA echoes the value from the JSON body; responses are same-origin JSON, so BREACH-style masking adds little |
 
 ## Assumptions
 
@@ -115,6 +169,11 @@ starts against the Compose database.
 |---|---|---|
 | A1 | U00 | Python runtime will pin CPython 3.12 via uv in U05 (system Python is 3.14; 3.12 is safest for Docling/torch wheels). Re-check then. |
 | A3 | U01 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` keep the blueprint's shape (no `project_id`). They are reachable only through `agent_executions`, which is project-scoped, and only Java writes them. Revisit if row-level security (Phase 8) needs it. |
+| A4 | U02 | Register and login are exempt from CSRF (there is no session to bind a token to yet); SameSite=Lax plus JSON content type limit login CSRF. |
+| A5 | U02 | Email verification and password reset (Ch.25.1) are deferred to U21: they need an email provider and two token tables that the blueprint schema lacks. New accounts are ACTIVE immediately. |
+| A6 | U02 | `EMAIL_TAKEN` returns 409 as Ch.20.3 specifies; the "generic message by email in production" variant waits for the email provider (A5). |
+| A7 | U02 | Allowed preference values: citationStyle apa/ieee/harvard/mla/chicago; languageLevel simple/standard/expert; answerLength short/medium/long. |
+| A8 | U02 | Client IP for rate limits is `request.getRemoteAddr()`; trusted forwarded headers are configured with the proxy in U21. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -128,7 +187,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Who writes the rolling conversation summary is unspecified | U11 |
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | U11/U12 |
 | Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | U11/U12 |
-| No tables for email-verification / password-reset tokens (Ch.25 requires them) | U02 |
+| No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | U08 |
 | Active quota counts CREATED/QUEUED/RUNNING; `ix_exec_active` also includes WAITING_FOR_USER | U06 |

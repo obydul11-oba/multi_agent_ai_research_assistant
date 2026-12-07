@@ -2,6 +2,7 @@ package ai.researchworkspace.common.web;
 
 import ai.researchworkspace.common.domain.ApiException;
 import ai.researchworkspace.common.domain.ErrorCodes;
+import ai.researchworkspace.common.domain.RateLimitedException;
 import jakarta.validation.ConstraintViolationException;
 import java.net.URI;
 import java.util.ArrayList;
@@ -39,7 +40,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Object> handleApi(ApiException ex) {
-        return problem(HttpStatusCode.valueOf(ex.status()), ex.code(), ex.getMessage(), null);
+        ResponseEntity<Object> response = problem(HttpStatusCode.valueOf(ex.status()), ex.code(), ex.getMessage(), null);
+        if (ex instanceof RateLimitedException limited) {
+            return ResponseEntity.status(response.getStatusCode())
+                    .header(HttpHeaders.RETRY_AFTER, Long.toString(limited.retryAfterSeconds()))
+                    .body(response.getBody());
+        }
+        return response;
     }
 
     @ExceptionHandler(ConstraintViolationException.class)

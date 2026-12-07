@@ -1,0 +1,123 @@
+package ai.researchworkspace.auth.web;
+
+import ai.researchworkspace.common.domain.ErrorCodes;
+import ai.researchworkspace.common.web.ProblemResponses;
+import ai.researchworkspace.user.service.UserService;
+import java.time.Clock;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CsrfException;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Browser security (ADR-012, Ch.20.1, Ch.25.1): deny by default, server-side session, CSRF token in the
+ * {@code X-CSRF-Token} header for every state-changing call except register and login, problem-JSON 401/403.
+ */
+@Configuration(proxyBeanMethods = false)
+public class SecurityConfig {
+    public static final String CSRF_HEADER = "X-CSRF-Token";
+
+    @Bean
+    SecurityContextRepository securityContextRepository() {
+        return new HttpSessionSecurityContextRepository();
+    }
+
+    @Bean
+    CsrfTokenRepository csrfTokenRepository() {
+        HttpSessionCsrfTokenRepository repository = new HttpSessionCsrfTokenRepository();
+        repository.setHeaderName(CSRF_HEADER);
+        return repository;
+    }
+
+    @Bean
+    SessionManager sessionManager(SecurityContextRepository contexts, CsrfTokenRepository csrf) {
+        return new SessionManager(contexts, csrf);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    /** Replaces Spring Boot's generated in-memory user: there is no username/password login path besides ours. */
+    @Bean
+    UserDetailsService noUserDetails() {
+        return username -> {
+            throw new UsernameNotFoundException("Form and basic login are disabled");
+        };
+    }
+
+    @Bean
+    SecurityFilterChain apiSecurity(HttpSecurity http, SecurityContextRepository contexts, CsrfTokenRepository csrf,
+                                    SessionManager sessions, UserService users, Clock clock, JsonMapper json)
+            throws Exception {
+        http
+                .csrf(c -> c
+                        .csrfTokenRepository(csrf)
+                        // Plain (unmasked) token: the SPA sends back exactly the value it received.
+                        .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
+                        .ignoringRequestMatchers("/api/v1/auth/register", "/api/v1/auth/login"))
+                .authorizeHttpRequests(a -> a
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                        .requestMatchers("/error").permitAll()
+                        .anyRequest().authenticated())
+                .securityContext(s -> s.securityContextRepository(contexts))
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint(unauthenticated(json))
+                        .accessDeniedHandler(accessDenied(json)))
+                .headers(h -> h
+                        .contentSecurityPolicy(p -> p.policyDirectives("default-src 'none'; frame-ancestors 'none'"))
+                        .referrerPolicy(r -> r.policy(ReferrerPolicy.NO_REFERRER)))
+                .formLogin(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .anonymous(a -> {})
+                .addFilterBefore(new ActiveSessionFilter(users, sessions, clock), AuthorizationFilter.class);
+        return http.build();
+    }
+
+    static AuthenticationEntryPoint unauthenticated(JsonMapper json) {
+        return (request, response, ex) -> ProblemResponses.write(response, json, 401,
+                ErrorCodes.UNAUTHENTICATED, "Sign in to continue");
+    }
+
+    /** 401 when the caller is not signed in at all; otherwise 403 CSRF_INVALID or INSUFFICIENT_ROLE. */
+    static AccessDeniedHandler accessDenied(JsonMapper json) {
+        return (request, response, ex) -> {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth == null || auth instanceof AnonymousAuthenticationToken) {
+                ProblemResponses.write(response, json, 401, ErrorCodes.UNAUTHENTICATED, "Sign in to continue");
+            } else if (ex instanceof CsrfException) {
+                ProblemResponses.write(response, json, 403, ErrorCodes.CSRF_INVALID,
+                        "Missing or invalid " + CSRF_HEADER + " header");
+            } else {
+                ProblemResponses.write(response, json, 403, ErrorCodes.INSUFFICIENT_ROLE,
+                        "You do not have permission for this action");
+            }
+        };
+    }
+}

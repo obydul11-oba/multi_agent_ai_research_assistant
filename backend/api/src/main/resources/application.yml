@@ -19,10 +19,30 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  session:
+    # Server-side sessions in Redis (ADR-012). Idle timeout 12 h; the 7-day absolute limit is ActiveSessionFilter.
+    timeout: 12h
+    data:
+      redis:
+        namespace: "rw:session"   # Boot 4 name; the old spring.session.redis.* is ignored
 
 server:
   port: ${API_PORT:8080}
   shutdown: graceful
+  servlet:
+    session:
+      timeout: 12h
+      cookie:
+        name: rw_session
+        http-only: true
+        # Browsers accept Secure cookies on http://localhost; set false only for other plain-HTTP dev hosts.
+        secure: ${SESSION_COOKIE_SECURE:true}
+        same-site: lax
+        path: /
   error:
     include-stacktrace: never
     include-message: never

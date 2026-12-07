@@ -6,7 +6,9 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | Variable | Needed? | Used from | How to get it |
 |---|---|---|---|
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | Yes (any local value) | U00 | Choose locally. Change the password outside development. |
-| `REDIS_PORT` | Yes (default 6379) | U00 | — |
+| `REDIS_HOST`, `REDIS_PORT` | Yes (defaults localhost:6379) | U00/U02 | — |
+| `API_PORT` | No (default 8080) | U01 | — |
+| `SESSION_COOKIE_SECURE` | No (default `true`) | U02 | Keep `true`. Browsers accept Secure cookies on http://localhost; set `false` only for another plain-HTTP dev host. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PORT` | Yes (any local value) | U00 | Choose locally; SeaweedFS is configured from these at start. |
 | `LLM_PROVIDER` | Yes | U05 | `fake` (default, free, deterministic), `anthropic`, or `openai_compatible`. |
 | `LLM_MODEL_FAST`, `LLM_MODEL_REASONING` | Only for a real provider | U05 | Model ids behind the blueprint's `fast` / `reasoning` aliases. |
