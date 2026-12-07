@@ -76,7 +76,7 @@ routes = [
     ("DELETE", f"/api/v1/projects/{pid}/notes/{nid}", None),
 ]
 for m, path, body in routes:
-    s, b, _ = outsider.call(m, path, body, {"If-Match": '"0"'} if m == "PATCH" else None)
+    s, b, _ = outsider.call(m, path, body)  # no If-Match: the guard must answer 404 before any 428
     expect(f"outsider {m} {path.replace(pid, '{p}').replace(nid, '{n}')}", s, 404, b, "NOT_FOUND")
 
 s, b, _ = owner.call("GET", f"/api/v1/projects/{pid}")

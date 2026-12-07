@@ -154,11 +154,21 @@ class ProjectWebTest {
     }
 
     @Test
-    void patchRequiresIfMatch() throws Exception {
+    void patchWithoutIfMatchPassesNullSoTheServiceAuthorisesFirst() throws Exception {
+        when(projects.update(eq(USER), eq(PID), isNull(), any()))
+                .thenThrow(new ApiException(428, "PRECONDITION_REQUIRED", "If-Match required"));
         mvc.perform(patch("/api/v1/projects/" + PID).with(signedIn()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"researchTopic\":\"Field images\"}"))
                 .andExpect(status().isPreconditionRequired())
                 .andExpect(jsonPath("$.code").value("PRECONDITION_REQUIRED"));
+        verify(projects).update(eq(USER), eq(PID), isNull(), any());
+    }
+
+    @Test
+    void malformedIfMatchIs400() throws Exception {
+        mvc.perform(patch("/api/v1/projects/" + PID).with(signedIn()).with(csrf()).header("If-Match", "\"abc\"")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"x\"}"))
+                .andExpect(status().isBadRequest());
         verifyNoInteractions(projects);
     }
 

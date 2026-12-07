@@ -7,10 +7,10 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 
 | Unit | Title | Status |
 |---|---|---|
-| U00 | Environment and repository bootstrap | PARTIAL: waiting for Docker install (needs sudo) |
-| U01 | Database and backend skeleton | PARTIAL: code done, 22 tests pass; 7 DB tests await Docker |
-| U02 | Authentication and users | PARTIAL: done and verified live over HTTP; 2 Testcontainers tests await Docker |
-| U03 | Projects, membership, access guard, notes | PARTIAL: done and verified live (33 + 6 checks); 5 Testcontainers tests await Docker |
+| U00 | Environment and repository bootstrap | DONE |
+| U01 | Database and backend skeleton | DONE |
+| U02 | Authentication and users | DONE |
+| U03 | Projects, membership, access guard, notes | DONE |
 | U04 | Agent registry and tool catalog | TODO |
 | U05 | Python runtime foundation | TODO |
 | U06 | Execution backend | TODO |
@@ -29,6 +29,9 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U19 | Agents: Dataset Discovery and Statistical Analysis | TODO |
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
+
+**Backend test suite (2026-12-07, Docker available):** 104 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`).
 
 ## U00: Environment and repository bootstrap
 
@@ -52,8 +55,9 @@ scripts/dev-up.sh
 scripts/smoke-infra.sh
 ```
 
-**Blocking**: Docker Engine is not installed, and installing it needs sudo. See README "Installing Docker".
-U00 becomes DONE when `check-env.sh` exits 0 and `smoke-infra.sh` passes.
+**Completed 2026-12-07** after Docker 29.1.3 + Compose 2.40.3 were installed (Ubuntu packages): `check-env.sh` exits 0,
+`dev-up.sh` brings all three services up healthy, `smoke-infra.sh` passes (PostgreSQL 18, pgvector 0.8.7, cosine
+distance check, Redis Streams round-trip, S3 bucket + put/get/delete, anonymous access 403).
 
 **Next unit**: U01, database and backend skeleton.
 
@@ -77,8 +81,8 @@ U00 becomes DONE when `check-env.sh` exits 0 and `smoke-infra.sh` passes.
   - `ApiExceptionHandlerTest` (6), `AuditEventTest` (3): run without a database.
   - `SchemaIntegrationTest` (7, Testcontainers `pgvector/pgvector:0.8.7-pg18`): 30 tables + extensions + PG >= 18,
     Appendix B cross-project isolation (SQLSTATE 23503), Ch.15.9 hybrid search (project 1 hit, project 2 empty),
-    case-insensitive email uniqueness, audit insert, `/actuator/health` UP, unknown route returns problem JSON.
-    **Skipped (not failed) when Docker is absent.**
+    case-insensitive email uniqueness, audit insert, `/actuator/health` UP, unknown route returns problem JSON
+    (401 anonymous, 404 signed in). Skipped, not failed, when Docker is absent.
 
 **Verification done without Docker** (ad hoc, not committed): the migration, the Appendix B isolation test and the
 hybrid search were run on PostgreSQL 16 + pgvector from the `pgserver` pip package. Result: 30 tables, isolation
@@ -88,12 +92,12 @@ plain-text `citext` domain was substituted for that check only.
 **Run and test**
 ```bash
 source scripts/env.sh
-(cd backend/api && mvn -B test)       # 22 pass; 7 integration tests run only when Docker is reachable
+(cd backend/api && mvn -B test)       # integration tests need Docker; they are skipped without it
 scripts/dev-up.sh && scripts/run-api.sh   # API on :8080, Flyway migrates; then: curl localhost:8080/actuator/health
 ```
 
-**U01 becomes DONE when** Docker is installed, `mvn -B test` reports 29 passed / 0 skipped, and `run-api.sh`
-starts against the Compose database.
+**Completed 2026-12-07**: all integration tests pass on Testcontainers, and `run-api.sh` started against the Compose
+database, with Flyway applying V1 (real `citext`) in 83 ms.
 
 **Next unit**: U02, authentication and users.
 
@@ -145,7 +149,11 @@ scripts/dev-up.sh && scripts/run-api.sh
 curl -i -H 'Content-Type: application/json' -d '{"email":"r@example.org","password":"correct horse battery staple","displayName":"Rima"}' localhost:8080/api/v1/auth/register
 ```
 
-**U02 becomes DONE when** Docker is installed and `mvn -B test` reports 0 skipped.
+**Completed 2026-12-07** with Docker. The first Testcontainers run found one more bug, now fixed: the cookie
+attributes in `server.servlet.session.cookie.*` are applied by Spring Boot only when an embedded server is configured,
+so under MockMvc the session cookie was named `SESSION` without HttpOnly/Secure/SameSite. The cookie is now built by an
+explicit `CookieSerializer` bean in `SecurityConfig` (`rw.session.cookie-secure`), so its attributes no longer depend
+on how the app is run. The real server still sends `rw_session=...; Path=/; Secure; HttpOnly; SameSite=Lax`.
 
 **Next unit**: U03, projects, membership, access guard, notes.
 
@@ -192,7 +200,11 @@ scripts/dev-up.sh && scripts/run-api.sh        # in another terminal:
 scripts/smoke-api-projects.py http://localhost:8080
 ```
 
-**U03 becomes DONE when** Docker is installed and `mvn -B test` reports 0 skipped.
+**Completed 2026-12-07** with Docker. The first Testcontainers run of the isolation suite found that an outsider's
+PATCH without `If-Match` got 428 before the access check (no existence leak, since 428 does not depend on the id,
+but the guard must answer first). Now the controller only parses `If-Match` (`Preconditions.optionalVersion`) and
+`ProjectService.update` enforces it after `ProjectAccess`, so outsiders get 404 on every route. The smoke script now
+sends the outsider's PATCH without `If-Match` too. `smoke-api-projects.py` passed 33/33 against the Compose stack.
 
 **Next unit**: U04, agent registry and tool catalog.
 
@@ -249,5 +261,6 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 ## Known issues
 
-- Docker is not installed (needs sudo), so the Compose services and the Testcontainers integration tests cannot run yet.
+- VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
+  "Unresolved compilation problems", run `mvn clean test`.
 - Maven prints a JNA "restricted method" warning on Java 25 (from Testcontainers); harmless.

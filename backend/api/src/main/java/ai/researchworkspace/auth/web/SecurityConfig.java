@@ -4,6 +4,7 @@ import ai.researchworkspace.common.domain.ErrorCodes;
 import ai.researchworkspace.common.web.ProblemResponses;
 import ai.researchworkspace.user.service.UserService;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -27,6 +28,8 @@ import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import org.springframework.session.web.http.CookieSerializer;
+import org.springframework.session.web.http.DefaultCookieSerializer;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -36,6 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
     public static final String CSRF_HEADER = "X-CSRF-Token";
+    public static final String SESSION_COOKIE = "rw_session";
 
     @Bean
     SecurityContextRepository securityContextRepository() {
@@ -52,6 +56,22 @@ public class SecurityConfig {
     @Bean
     SessionManager sessionManager(SecurityContextRepository contexts, CsrfTokenRepository csrf) {
         return new SessionManager(contexts, csrf);
+    }
+
+    /**
+     * The session cookie (ADR-012, Ch.20.1): {@code rw_session}, HttpOnly, Secure, SameSite=Lax. Declared explicitly
+     * rather than through {@code server.servlet.session.cookie.*}, which Spring Boot applies only when an embedded
+     * server is configured; this way the attributes hold everywhere, including MockMvc tests.
+     */
+    @Bean
+    CookieSerializer cookieSerializer(@Value("${rw.session.cookie-secure:true}") boolean secure) {
+        DefaultCookieSerializer serializer = new DefaultCookieSerializer();
+        serializer.setCookieName(SESSION_COOKIE);
+        serializer.setCookiePath("/");
+        serializer.setUseHttpOnlyCookie(true);
+        serializer.setUseSecureCookie(secure);
+        serializer.setSameSite("Lax");
+        return serializer;
     }
 
     @Bean

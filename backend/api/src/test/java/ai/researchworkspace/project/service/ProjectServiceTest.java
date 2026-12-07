@@ -68,8 +68,18 @@ class ProjectServiceTest {
     }
 
     @Test
+    void updateWithoutVersionIs428AfterAuthorisation() {
+        assertThatThrownBy(() -> service.update(USER, PROJECT, null, new ProjectPatch("New", null, null, null)))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(428);
+                    assertThat(e.code()).isEqualTo("PRECONDITION_REQUIRED");
+                });
+        verify(access).requireActive(USER, PROJECT, ProjectRole.EDITOR);
+    }
+
+    @Test
     void updateWithStaleVersionIs412() {
-        assertThatThrownBy(() -> service.update(USER, PROJECT, 7, new ProjectPatch("New", null, null, null)))
+        assertThatThrownBy(() -> service.update(USER, PROJECT, 7L, new ProjectPatch("New", null, null, null)))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status()).isEqualTo(412);
                     assertThat(e.code()).isEqualTo("VERSION_CONFLICT");
@@ -80,14 +90,14 @@ class ProjectServiceTest {
     @Test
     void updateLosingAConcurrentRaceIs412() {
         when(repo.update(eq(PROJECT), eq(0L), anyString(), any(), any(), any())).thenReturn(false);
-        assertThatThrownBy(() -> service.update(USER, PROJECT, 0, new ProjectPatch("New", null, null, null)))
+        assertThatThrownBy(() -> service.update(USER, PROJECT, 0L, new ProjectPatch("New", null, null, null)))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(412));
     }
 
     @Test
     void updateKeepsUnsetFieldsAndClearsEmptyOnes() {
         when(repo.update(eq(PROJECT), eq(0L), anyString(), any(), any(), any())).thenReturn(true);
-        service.update(USER, PROJECT, 0, new ProjectPatch(null, "", "Agricultural CV", null));
+        service.update(USER, PROJECT, 0L, new ProjectPatch(null, "", "Agricultural CV", null));
         verify(repo).update(PROJECT, 0L, "Rice disease detection", null, "Agricultural CV", null);
     }
 

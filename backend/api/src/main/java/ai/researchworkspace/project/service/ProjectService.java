@@ -86,10 +86,17 @@ public class ProjectService {
         return new ProjectDetails(project, projects.counts(projectId));
     }
 
-    /** Editor or higher, ACTIVE project, and {@code expectedVersion} must match (412 VERSION_CONFLICT otherwise). */
+    /**
+     * Editor or higher, ACTIVE project, and {@code expectedVersion} must match (412 VERSION_CONFLICT otherwise).
+     * A missing version (no If-Match) is 428, checked only after authorisation so outsiders always get 404.
+     */
     @Transactional
-    public Project update(UUID userId, UUID projectId, long expectedVersion, ProjectPatch patch) {
+    public Project update(UUID userId, UUID projectId, Long expectedVersion, ProjectPatch patch) {
         access.requireActive(userId, projectId, ProjectRole.EDITOR);
+        if (expectedVersion == null) {
+            throw new ApiException(428, ProjectErrorCodes.PRECONDITION_REQUIRED,
+                    "If-Match header with the resource version is required");
+        }
         Project current = projects.findForMember(projectId, userId).orElseThrow();
         if (current.version() != expectedVersion) {
             throw versionConflict(current.version());

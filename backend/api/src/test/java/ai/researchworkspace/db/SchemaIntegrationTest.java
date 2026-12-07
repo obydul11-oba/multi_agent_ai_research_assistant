@@ -111,7 +111,14 @@ class SchemaIntegrationTest {
 
     @Test
     void unknownApiRouteUsesProblemFormat() throws Exception {
+        // Deny by default: an anonymous caller learns nothing about which routes exist.
         mvc.perform(get("/api/v1/does-not-exist"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+                .andExpect(jsonPath("$.type").value("urn:rw:error:UNAUTHENTICATED"));
+        // A signed-in caller gets a 404 problem.
+        var user = ai.researchworkspace.testsupport.TestUsers.signUp(mvc, "schema");
+        mvc.perform(user.apply(get("/api/v1/does-not-exist")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.type").value("urn:rw:error:NOT_FOUND"));

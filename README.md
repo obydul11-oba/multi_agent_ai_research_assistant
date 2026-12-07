@@ -40,7 +40,7 @@ Installing Docker on Ubuntu (once, needs your password):
 
 ```bash
 sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
-sudo usermod -aG docker "$USER"    # then log out and back in (or run: newgrp docker)
+sudo usermod -aG docker "$USER"    # then log out and back in, or reboot (Ubuntu 26.04 ships no newgrp/sg)
 ```
 
 ## Local infrastructure

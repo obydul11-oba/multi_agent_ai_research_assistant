@@ -33,19 +33,15 @@ spring:
 server:
   port: ${API_PORT:8080}
   shutdown: graceful
-  servlet:
-    session:
-      timeout: 12h
-      cookie:
-        name: rw_session
-        http-only: true
-        # Browsers accept Secure cookies on http://localhost; set false only for other plain-HTTP dev hosts.
-        secure: ${SESSION_COOKIE_SECURE:true}
-        same-site: lax
-        path: /
   error:
     include-stacktrace: never
     include-message: never
+
+rw:
+  session:
+    # The rw_session cookie is built in SecurityConfig (HttpOnly, SameSite=Lax). Browsers accept Secure cookies on
+    # http://localhost; set false only for another plain-HTTP dev host.
+    cookie-secure: ${SESSION_COOKIE_SECURE:true}
 
 management:
   endpoints:

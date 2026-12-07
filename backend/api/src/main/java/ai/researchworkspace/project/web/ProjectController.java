@@ -1,7 +1,7 @@
 package ai.researchworkspace.project.web;
 
 import static ai.researchworkspace.common.web.Preconditions.etag;
-import static ai.researchworkspace.common.web.Preconditions.requiredVersion;
+import static ai.researchworkspace.common.web.Preconditions.optionalVersion;
 
 import ai.researchworkspace.auth.domain.AuthenticatedUser;
 import ai.researchworkspace.project.domain.Project;
@@ -71,7 +71,7 @@ class ProjectController {
                                            @PathVariable UUID projectId,
                                            @RequestHeader(value = "If-Match", required = false) String ifMatch,
                                            @Valid @RequestBody UpdateProjectRequest body) {
-        long version = requiredVersion(ifMatch);
+        Long version = optionalVersion(ifMatch);  // presence is enforced after authorisation
         Project p = projects.update(user.id(), projectId, version, new ProjectPatch(
                 body.name(), body.researchTopic(), body.researchDomain(), body.description()));
         return ResponseEntity.ok().eTag(etag(p.version())).body(ProjectResponse.of(p));
