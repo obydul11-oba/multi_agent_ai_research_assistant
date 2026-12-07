@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .secrets && chmod 700 .secrets
-for name in ci-publisher agent-runtime; do
+for name in ci-publisher agent-runtime core-api; do
   key=".secrets/$name.key.pem"; pub=".secrets/$name.pub.pem"
   if [ -f "$key" ]; then echo "kept    $key"; continue; fi
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null | openssl pkcs8 -topk8 -nocrypt -out "$key"

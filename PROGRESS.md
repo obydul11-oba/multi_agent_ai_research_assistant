@@ -12,7 +12,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U02 | Authentication and users | DONE |
 | U03 | Projects, membership, access guard, notes | DONE |
 | U04 | Agent registry and tool catalog | DONE |
-| U05 | Python runtime foundation | TODO |
+| U05 | Python runtime foundation | DONE |
 | U06 | Execution backend | TODO |
 | U07 | End-to-end worker | TODO |
 | U08 | Recommendation engine | TODO |
@@ -30,8 +30,9 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-07, Docker available):** Java 116 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 16 passed (`cd backend/agent-runtime && uv run pytest`).
+**Test suites (2026-12-08, Docker available):** Java 117 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 61 passed (`cd backend/agent-runtime && uv run pytest`);
+`uv run lint-imports`: 3 contracts kept.
 
 ## U00: Environment and repository bootstrap
 
@@ -266,6 +267,57 @@ scripts/publish-catalog.sh --activate          # idempotent; add --check-only to
 
 **Next unit**: U05, Python runtime foundation.
 
+## U05: Python runtime foundation
+
+**Built** (blueprint Ch.7, Ch.11, Ch.16.5, Ch.18, Ch.19.6, Appendix C)
+- `settings.py`: pydantic-settings for the LLM provider, model per alias, effort per alias, timeout, fallbacks,
+  runtime database URL, Core public key.
+- `llm/`: the `LLMGateway` protocol (`LLMResponse` with text, tool calls, token counts, `raw_content`);
+  - `fake.py`: deterministic and free. It builds a valid instance of any output schema; its claims quote retrieved
+    passages verbatim, so they pass the evidence gate; its limitations carry a "fake provider" notice.
+  - `anthropic_provider.py`: official SDK (Messages API). It sends no temperature, sets effort per alias,
+    replays thinking blocks unchanged, maps errors to the Ch.11 taxonomy (429/5xx/network TRANSIENT, 400/401/403
+    INTERNAL, refusal POLICY), and enables server-side refusal fallbacks on the models that support them.
+  - `openai_compatible.py`: httpx `/chat/completions` (e.g. Ollama), 2 retries with jitter on 429/5xx.
+  - `factory.py` picks one from `LLM_PROVIDER`.
+- `agents/base.py` (BaseAgent, platform rules, evidence gate), `LiteratureReviewAgent`, `registry/agent_registry.py`
+  (resolve checks the manifest sha256), `tools/registry.py` (ToolContext, Tool, ToolRegistry, ToolGateway):
+  the blueprint's Ch.11 code.
+- `orchestrator/engine.py`: the blueprint's LangGraph ExecutionEngine (retrieve, model, tools/ask loop, validate),
+  plus a usage log; `orchestrator/checkpoint.py`: AsyncPostgresSaver in schema `agent_rt` as role `rw_runtime`;
+  `orchestrator/bootstrap.py` builds the registry of deployed agents.
+- `api/`: FastAPI app with `/internal/v1/health/live`, `/internal/v1/health/ready` (503 when no agent is deployed),
+  `/internal/v1/manifests` (needs a Core service token: ES256, iss `core-api`, aud `agent-runtime`, lifetime at
+  most 5 min). No OpenAPI or docs pages are served.
+- `db/migration/V3__agent_runtime_checkpoints.sql`: role `rw_runtime` (login, no superuser/createdb/createrole),
+  schema `agent_rt` owned by it, no access to business tables (Ch.7.3 rule 4).
+- import-linter contracts: layers (api > orchestrator > catalog > agents/registry/tools > llm > schemas/errors);
+  agents may not import HTTP, SDK or database clients; LangGraph only inside the orchestrator.
+- `scripts/gen-dev-keys.sh` adds the `core-api` key pair; `scripts/run-runtime.sh` starts the runtime on :8000.
+
+**Tests**: Python 61: the 7 blueprint engine tests (Ch.11), 3 Postgres checkpoint tests (Testcontainers: resume after
+restart, isolation per execution, deletion), 23 provider tests (fake determinism and schema validity, Anthropic
+request shape, structured-output decision, message conversion, error mapping, fallbacks header, OpenAI-compatible
+retries), 11 API tests (health, manifests, 8 bad-token cases), the import-linter run, and the 16 catalog tests.
+Java 117: `SchemaIntegrationTest.runtimeRoleOwnsOnlyTheCheckpointSchema` (owner, no privileges, `SET ROLE` then
+SELECT on users fails with 42501).
+
+**Verified live** against the Compose stack: Flyway applied V3; the runtime's ready check returned
+`{"status":"UP","agents":1,"llmProvider":"fake"}`; `/internal/v1/manifests` gave 401 without a token and listed
+Literature Review with the same sha256 as Java with a core-api token; an engine run with the fake LLM and Postgres
+checkpoints completed with claims SUPPORTED, SUPPORTED, INTERPRETATION, one usage record and 5 checkpoint rows in
+`agent_rt`.
+
+**Run and test**
+```bash
+source scripts/env.sh
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+scripts/dev-up.sh && scripts/run-api.sh        # Flyway creates rw_runtime and agent_rt
+scripts/run-runtime.sh                         # another terminal; http://127.0.0.1:8000/internal/v1/health/ready
+```
+
+**Next unit**: U06, execution backend.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -283,6 +335,11 @@ scripts/publish-catalog.sh --activate          # idempotent; add --check-only to
 | D11 | U04 | Migration V2 adds `agent_versions.task_types text[]` | Ch.9.3 says Java reads `taskTypes` (score term T, Ch.10.3) but Appendix B has no column. A one-time platform change; adding an agent still needs no migration (NFR-11) |
 | D12 | U04 | Prerequisites carry optional `capability`, `anyOf` and `note` besides `type`/`minimum`/`severity` | Ch.12 states conditional prerequisites ("CSV for stats.compute", "5 findings or 5 documents") that the Ch.9.3 shape cannot express |
 | D13 | U04 | Agent payload keys are snake_case everywhere, including Research Gap (`gap_type`, `counter_evidence`) | Ch.20.1 rule; the camelCase in the Ch.12.12 fragment is marked illustrative |
+| D14 | U05 | The Anthropic provider sends no `temperature` (the blueprint's AgentConfig has one) and sets `output_config.effort` per alias instead | Current Claude models reject or ignore sampling parameters; effort is the supported control. The fake and OpenAI-compatible providers still use temperature |
+| D15 | U05 | Agent outputs are requested as JSON by instruction and validated by Pydantic; native structured outputs are used only when every object in the schema is closed | Structured outputs require closed objects; forcing that would empty the free-form dicts in agent payloads. The evidence gate and schema validation are unchanged |
+| D16 | U05 | `max_tokens` sent to Anthropic is at least 16000, even when the agent's output budget is lower | Thinking tokens count against `max_tokens`; the token budget is still enforced by the engine from usage |
+| D17 | U05 | Server-side refusal fallbacks (`server-side-fallback-2026-07-01` beta) on by default for models that support them; `LLM_ANTHROPIC_FALLBACKS=false` turns them off | A refused request is retried on a fallback model instead of failing the execution with POLICY |
+| D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
 
@@ -305,6 +362,9 @@ scripts/publish-catalog.sh --activate          # idempotent; add --check-only to
 | A16 | U04 | `/internal/**` shares port 8080 with the public API, protected by its own JWT-only chain; the reverse proxy blocks `/internal` (U21). A separate private listener can be added then if needed (Ch.19.6). |
 | A17 | U04 | Tool budgets per agent and token budgets for agents other than Literature Review are starting values chosen here (blueprint gives only LR's). Tune with evaluation sets. |
 | A18 | U04 | Python import-linter layer contracts start in U05, when the runtime has presentation (FastAPI), business (engine) and data (Core client) layers. |
+| A19 | U05 | Model defaults: `reasoning` = claude-opus-5-5, `fast` = claude-haiku-5-5 (open decision O-1; change in `.env`). Anthropic SDK 2.17.0. |
+| A20 | U05 | Checkpoint deletion (`delete_checkpoints`) exists and is tested but is not scheduled; the retention job comes with the purge job in U21 (A12). |
+| A21 | U05 | The fake LLM gives every agent a valid but minimal output (e.g. Literature Review's matrix is empty); agent-specific fake enrichers are added in each agent's unit (U12-U20). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units

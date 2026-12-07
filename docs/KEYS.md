@@ -12,14 +12,20 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `RW_CI_PUBLISHER_PUBLIC_KEY`, `RW_AGENT_RUNTIME_PUBLIC_KEY` | Yes for `/internal/**` | U04 | ES256 public keys (PEM) of the CI publisher and the agent runtime. Locally: `scripts/gen-dev-keys.sh` writes key pairs to `.secrets/` (git-ignored) and `scripts/run-api.sh` exports the public halves. Production: from a secret manager. Blank = that service is refused. |
 | `API_URL` | No (default http://localhost:8080) | U04 | Target of `scripts/publish-catalog.sh`. |
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PORT` | Yes (any local value) | U00 | Choose locally; SeaweedFS is configured from these at start. |
+| `CORE_API_PUBLIC_KEY` | Yes for runtime `/internal/**` | U05 | ES256 public key the runtime uses to verify Core service tokens. Locally `gen-dev-keys.sh` writes the `core-api` pair to `.secrets/` and `scripts/run-runtime.sh` exports the public half. Blank = every call refused. |
+| `RUNTIME_PORT` | No (default 8000) | U05 | Port of the Python runtime (bound to 127.0.0.1). |
+| `RUNTIME_DB_USER`, `RUNTIME_DB_PASSWORD` | Yes (any local value) | U05 | Role Flyway V3 creates for LangGraph checkpoints (schema `agent_rt` only). Change the password outside development. |
 | `LLM_PROVIDER` | Yes | U05 | `fake` (default, free, deterministic), `anthropic`, or `openai_compatible`. |
 | `LLM_MODEL_FAST`, `LLM_MODEL_REASONING` | Only for a real provider | U05 | Model ids behind the blueprint's `fast` / `reasoning` aliases. |
-| `ANTHROPIC_API_KEY` | Only if `LLM_PROVIDER=anthropic` | U05 | Anthropic Console → API keys. Billed per token, separately from a Claude subscription. |
+| `LLM_EFFORT_FAST`, `LLM_EFFORT_REASONING` | No (low / high) | U05 | Anthropic effort per alias. |
+| `LLM_TIMEOUT_S` | No (120) | U05 | Per-request timeout for real providers. |
+| `LLM_ANTHROPIC_FALLBACKS` | No (`true`) | U05 | Server-side refusal fallbacks for Claude models that support them; `false` turns them off. |
+| `ANTHROPIC_API_KEY` | Only if `LLM_PROVIDER=anthropic` | U05 | First choice: run `ant auth login` (browser sign-in to a Claude Console account) and leave this blank. Otherwise create a key in the Claude Console → API keys. Billed per token, separately from a Claude subscription. |
 | `LLM_BASE_URL`, `LLM_API_KEY` | Only if `LLM_PROVIDER=openai_compatible` | U05 | Any OpenAI-compatible endpoint, e.g. a local Ollama at `http://localhost:11434/v1` (key can be blank). |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | Yes | U10 | `bge-m3` (local, about 2.3 GB download, no key) or `fake` (hash-based, tests only). |
 | `OPENALEX_API_KEY` | Recommended | U12 | Free key from openalex.org (account settings). Without it, OpenAlex use is limited. |
 | `CROSSREF_MAILTO` | Recommended | U12 | Your contact email; puts requests in Crossref's "polite" pool. No signup. |
 | `SEMANTIC_SCHOLAR_API_KEY` | Optional | U12 | Request at semanticscholar.org/product/api. The adapter is off when blank. |
 
-Later units add service-to-service secrets (internal JWT signing keys, session secrets); they will be listed here
-when introduced.
+Later units add more service-to-service secrets (e.g. the runtime's signing key for Core calls in U06); they will be
+listed here when introduced.

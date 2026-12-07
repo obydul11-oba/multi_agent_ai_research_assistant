@@ -16,6 +16,10 @@ spring:
       ddl-auto: validate   # Flyway owns the schema; Hibernate never creates it (Ch.17.6)
   flyway:
     locations: classpath:db/migration
+    placeholders:
+      # Role the Python runtime uses for checkpoints only (V3). Production: set RUNTIME_DB_PASSWORD from a secret.
+      runtimeDbUser: ${RUNTIME_DB_USER:rw_runtime}
+      runtimeDbPassword: ${RUNTIME_DB_PASSWORD:rw-runtime-dev-only}
   mvc:
     problemdetails:
       enabled: true

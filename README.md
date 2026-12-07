@@ -64,5 +64,12 @@ scripts/run-api.sh                      # terminal 1 (creates dev service keys i
 scripts/publish-catalog.sh --activate   # terminal 2
 ```
 
+Start the Python agent runtime (internal only, port 8000):
+
+```bash
+scripts/run-runtime.sh                  # needs the API to have run once (Flyway creates its database role)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
 No API keys are needed to run anything: the LLM and embeddings default to deterministic fakes.
 See [`docs/KEYS.md`](docs/KEYS.md).

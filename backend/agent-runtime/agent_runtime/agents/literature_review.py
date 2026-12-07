@@ -6,6 +6,7 @@ Governing rule: per document first, then synthesise; "not reported" rather than 
 """
 from pydantic import Field
 
+from agent_runtime.agents.base import BaseAgent
 from agent_runtime.schemas.common import AgentOutput, Strict
 
 
@@ -43,3 +44,27 @@ class LiteratureReviewOutput(AgentOutput):
     paper_summaries: list[PaperSummary] = Field(default_factory=list)
     common_findings: list[str] = Field(default_factory=list)
     disagreements: list[Disagreement] = Field(default_factory=list)
+
+
+class LiteratureReviewAgent(BaseAgent):
+    """Blueprint Ch.11.5 (tested). Retrieval per dimension; matrix rows only for documents actually retrieved."""
+    input_model = LiteratureReviewInput
+    output_model = LiteratureReviewOutput
+
+    def retrieval_queries(self, data: LiteratureReviewInput) -> list[str]:
+        return [f"{data.question} {d}" for d in data.dimensions]
+
+    def task_prompt(self, data: LiteratureReviewInput) -> str:
+        return (f"Review question: {data.question}\n"
+                f"Build one matrix row per document in {data.document_ids} covering "
+                f"{data.dimensions}. Write 'not reported' rather than guessing.")
+
+    def verify(self, output, passages):
+        output, notes = super().verify(output, passages)
+        seen = {p.document_id for p in passages}
+        rows = [r for r in output.matrix if r.document_id in seen]
+        if len(rows) != len(output.matrix):
+            notes.append("dropped matrix rows for documents that were not retrieved")
+        for missing in sorted(seen - {r.document_id for r in rows}):
+            notes.append(f"no matrix row for document {missing}")
+        return output.model_copy(update={"matrix": rows}), notes

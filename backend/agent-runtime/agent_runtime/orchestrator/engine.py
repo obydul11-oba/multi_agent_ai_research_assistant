@@ -1,0 +1,175 @@
+"""Execution engine (blueprint Ch.11.2, Ch.11.8; tested in Appendix C).
+
+Resolves the agent, validates input, builds a per-execution LangGraph graph, and either starts, resumes from a
+checkpoint (retry after a failure), or resumes from a user answer (WAITING_FOR_USER).
+
+Additions to the tested code, both additive:
+- an assistant message keeps the provider's native content (``raw_content``) so it can be sent back unchanged;
+- ``usage_log`` receives one record per LLM call for ``llm_usage`` accounting (Ch.13.1 step 8).
+The entailment verification node (Ch.24) is added in Phase 5 (U11), between validate and the end.
+"""
+import json
+import time
+from typing import Any, Protocol, TypedDict
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+from pydantic import ValidationError
+
+from agent_runtime.agents.base import BaseAgent
+from agent_runtime.errors import AgentError, ErrorClass
+from agent_runtime.llm.gateway import LLMGateway
+from agent_runtime.registry.agent_registry import AgentRegistry
+from agent_runtime.schemas.common import ExecutionSpec, Passage
+from agent_runtime.tools.registry import ToolGateway, ToolRegistry
+
+ASK_USER = {"name": "ask_user", "description": "Ask the researcher one blocking question.",
+            "parameters": {"type": "object", "properties": {"question": {"type": "string"}},
+                           "required": ["question"]}}
+
+
+class CoreApi(Protocol):
+    """Client of the Spring Boot internal API."""
+    async def search_knowledge(self, spec: ExecutionSpec, queries: list[str]) -> list[Passage]: ...
+    async def emit(self, spec: ExecutionSpec, event_type: str, payload: dict) -> None: ...
+    async def cancel_requested(self, spec: ExecutionSpec) -> bool: ...
+
+
+class State(TypedDict, total=False):
+    messages: list[dict]
+    passages: list[dict]
+    pending_calls: list[dict]
+    tool_used: dict[str, int]
+    tool_rounds: int
+    repairs: int
+    tokens: int
+    output: dict
+    notes: list[str]
+
+
+class ExecutionEngine:
+    def __init__(self, agents: AgentRegistry, tools: ToolRegistry, llm: LLMGateway,
+                 core: CoreApi, checkpointer: BaseCheckpointSaver, tool_log=lambda r: None,
+                 usage_log=lambda r: None):
+        self.agents, self.tools, self.llm = agents, tools, llm
+        self.core, self.checkpointer, self.tool_log = core, checkpointer, tool_log
+        self.usage_log = usage_log
+
+    async def _guard(self, spec: ExecutionSpec, tokens: int) -> None:
+        if await self.core.cancel_requested(spec):
+            raise AgentError(ErrorClass.POLICY, "CANCELLED", "cancel requested")
+        if time.time() > spec.deadline_epoch_s:
+            raise AgentError(ErrorClass.POLICY, "DEADLINE_EXCEEDED", "deadline passed")
+        if tokens >= spec.token_budget:
+            raise AgentError(ErrorClass.POLICY, "TOKEN_BUDGET_EXCEEDED", "budget spent")
+
+    def _graph(self, agent: BaseAgent, spec: ExecutionSpec, data):
+        cfg = agent.config
+
+        async def retrieve(state: State) -> State:
+            await self._guard(spec, 0)
+            await self.core.emit(spec, "stage", {"name": "retrieving_context"})
+            found = await self.core.search_knowledge(spec, agent.retrieval_queries(data))
+            if not found:
+                raise AgentError(ErrorClass.INPUT, "NO_CONTEXT", "no readable passages found")
+            return {"passages": [p.model_dump() for p in found],
+                    "messages": agent.build_messages(data, found)}
+
+        async def model(state: State) -> State:
+            await self._guard(spec, state.get("tokens", 0))
+            await self.core.emit(spec, "stage", {"name": "reasoning"})
+            gateway = ToolGateway(self.tools, cfg.tools, spec, state.get("tool_used", {}), self.tool_log)
+            offer = state.get("tool_rounds", 0) < cfg.execution.max_tool_rounds
+            started = time.monotonic()
+            reply = await self.llm.complete(
+                model_alias=cfg.model.model_alias, messages=state["messages"],
+                tools=(gateway.schemas() + [ASK_USER]) if offer else [],
+                response_schema=agent.output_model.model_json_schema(),
+                temperature=cfg.model.temperature,
+                max_output_tokens=cfg.model.max_output_tokens)
+            self.usage_log({"execution_id": spec.execution_id, "attempt_no": spec.attempt_no,
+                            "purpose": "agent", "provider": reply.provider, "model": reply.model,
+                            "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
+                            "latency_ms": int((time.monotonic() - started) * 1000)})
+            calls = [c.model_dump() for c in reply.tool_calls] if offer else []
+            msg: dict[str, Any] = {"role": "assistant", "content": reply.text}
+            if calls:
+                msg["tool_calls"] = calls
+            if reply.raw_content:
+                msg["raw_content"] = reply.raw_content
+            return {"messages": state["messages"] + [msg], "pending_calls": calls,
+                    "tokens": state.get("tokens", 0) + reply.input_tokens + reply.output_tokens}
+
+        async def run_tools(state: State) -> State:
+            gateway = ToolGateway(self.tools, cfg.tools, spec, state.get("tool_used", {}), self.tool_log)
+            messages = list(state["messages"])
+            for call in state["pending_calls"]:
+                if call["name"] == "ask_user":
+                    continue
+                await self._guard(spec, state["tokens"])
+                result = await gateway.invoke(call["call_id"], call["name"], call["arguments"])
+                body = json.dumps(result).replace("<", "\\u003c")
+                messages.append({"role": "tool", "call_id": call["call_id"],
+                                 "content": f"<untrusted_data>{body}</untrusted_data>"})
+            return {"messages": messages, "tool_used": dict(gateway.used),
+                    "tool_rounds": state.get("tool_rounds", 0) + 1}
+
+        def ask(state: State) -> State:
+            # A resumed node re-runs from its first line: keep it free of side effects.
+            messages = list(state["messages"])
+            for call in state["pending_calls"]:
+                if call["name"] == "ask_user":
+                    answer = interrupt({"question": call["arguments"].get("question", "")})
+                    messages.append({"role": "tool", "call_id": call["call_id"],
+                                     "content": f"Researcher answered: {answer}"})
+            return {"messages": messages, "pending_calls": []}
+
+        async def validate(state: State) -> State:
+            try:
+                parsed = agent.output_model.model_validate_json(state["messages"][-1]["content"])
+            except ValidationError as exc:
+                if state.get("repairs", 0) >= cfg.execution.max_repairs:
+                    raise AgentError(ErrorClass.OUTPUT, "SCHEMA_INVALID", str(exc)[:500]) from exc
+                fix = {"role": "user", "content":
+                       "Return only JSON matching the schema. Errors: "
+                       + json.dumps(exc.errors(include_url=False, include_context=False,
+                                               include_input=False))[:1500]}
+                return {"messages": state["messages"] + [fix], "repairs": state.get("repairs", 0) + 1}
+            passages = [Passage.model_validate(p) for p in state["passages"]]
+            checked, notes = agent.verify(parsed, passages)
+            return {"output": checked.model_dump(mode="json"), "notes": notes}
+
+        g = StateGraph(State)
+        for name, fn in [("retrieve", retrieve), ("model", model), ("tools", run_tools),
+                         ("ask", ask), ("validate", validate)]:
+            g.add_node(name, fn)
+        g.add_edge(START, "retrieve")
+        g.add_edge("retrieve", "model")
+        g.add_conditional_edges("model", lambda s: "tools" if s["pending_calls"] else "validate",
+                                ["tools", "validate"])
+        g.add_edge("tools", "ask")
+        g.add_edge("ask", "model")
+        g.add_conditional_edges("validate", lambda s: END if "output" in s else "model", [END, "model"])
+        return g.compile(checkpointer=self.checkpointer)
+
+    async def run(self, spec: ExecutionSpec, user_answer: str | None = None) -> dict:
+        agent = self.agents.resolve(spec.agent_id, spec.agent_version, spec.manifest_sha256)
+        try:
+            data = agent.input_model.model_validate(spec.input)
+        except ValidationError as exc:
+            raise AgentError(ErrorClass.INPUT, "INPUT_INVALID", str(exc)[:500]) from exc
+        graph = self._graph(agent, spec, data)
+        config = {"configurable": {"thread_id": spec.execution_id}, "recursion_limit": 60}
+        snapshot = await graph.aget_state(config)
+        if user_answer is not None and snapshot.interrupts:
+            start: Any = Command(resume=user_answer)
+        elif snapshot.next:
+            start = None  # retry: continue from last checkpoint
+        else:
+            start = {"tool_rounds": 0, "repairs": 0, "tokens": 0}
+        result = await graph.ainvoke(start, config)
+        if result.get("__interrupt__"):
+            return {"status": "WAITING_FOR_USER", "question": result["__interrupt__"][0].value}
+        return {"status": "COMPLETED", "output": result["output"],
+                "validation_notes": result["notes"], "tokens": result["tokens"]}

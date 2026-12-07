@@ -85,6 +85,23 @@ class SchemaIntegrationTest {
     }
 
     @Test
+    void runtimeRoleOwnsOnlyTheCheckpointSchema() {
+        // V3: the Python runtime's role (Ch.7.3 rule 4) exists, owns agent_rt, and cannot read business tables.
+        assertThat(jdbc.sql("SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname = 'agent_rt'")
+                .query(String.class).single()).isEqualTo("rw_runtime");
+        assertThat(jdbc.sql("SELECT has_table_privilege('rw_runtime', 'public.users', 'SELECT')")
+                .query(Boolean.class).single()).isFalse();
+        assertThat(jdbc.sql("SELECT has_table_privilege('rw_runtime', 'public.agent_executions', 'INSERT')")
+                .query(Boolean.class).single()).isFalse();
+        assertThat(jdbc.sql("SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = 'rw_runtime'")
+                .query(Boolean.class).single()).isFalse();
+        jdbc.sql("SET LOCAL ROLE rw_runtime").update();
+        assertThatThrownBy(() -> jdbc.sql("SELECT count(*) FROM public.users").query(Long.class).single())
+                .rootCause().isInstanceOf(SQLException.class)
+                .satisfies(e -> assertThat(((SQLException) e).getSQLState()).isEqualTo("42501"));
+    }
+
+    @Test
     void emailUniquenessIsCaseInsensitive() {
         // users.email is citext UNIQUE, so two spellings of one address cannot both register.
         assertThatThrownBy(() -> jdbc.sql("""
