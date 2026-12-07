@@ -8,7 +8,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | Unit | Title | Status |
 |---|---|---|
 | U00 | Environment and repository bootstrap | PARTIAL: waiting for Docker install (needs sudo) |
-| U01 | Database and backend skeleton | TODO |
+| U01 | Database and backend skeleton | PARTIAL: code done, 22 tests pass; 7 DB tests await Docker |
 | U02 | Authentication and users | TODO |
 | U03 | Projects, membership, access guard, notes | TODO |
 | U04 | Agent registry and tool catalog | TODO |
@@ -57,6 +57,46 @@ U00 becomes DONE when `check-env.sh` exits 0 and `smoke-infra.sh` passes.
 
 **Next unit**: U01, database and backend skeleton.
 
+## U01: Database and backend skeleton
+
+**Built**
+- `db/migration/V1__core_schema.sql`: the Appendix B DDL (30 tables, pgvector HNSW, composite project keys).
+  Packaged into the API jar as `classpath:db/migration`; Flyway runs it on start-up.
+- `backend/api`: Spring Boot 4.2.0 on Java 25 (Maven). Starters: webmvc, validation, jdbc, data-jpa
+  (`ddl-auto=validate`), flyway (+ `flyway-database-postgresql`), actuator; virtual threads on.
+- The 12 modules from Ch.7.1 exist as packages (`package-info.java` states ownership and "must not" rules).
+- `common`: `domain.ApiException` / `ErrorCodes` (stable codes, Ch.20.2), `domain.AuditEvent`,
+  `web.ApiExceptionHandler` (RFC 9457 `application/problem+json`, `type=urn:rw:error:<CODE>`, `code`, `errors[]`,
+  also for Spring's own 400/404/405/415 errors; 500s never leak detail), `service.AuditService`,
+  `repository.AuditRepository` (append-only `audit_log`).
+- Layer convention per module: `web` (presentation) -> `service` (business) -> `repository` (data), plus `domain`.
+- Tests:
+  - `ArchitectureTest` (13 ArchUnit rules): three layers, no HTTP or SQL types in services, pure domain, no module
+    cycles, `common` depends on no module, knowledge never depends on execution, recommendation never depends on
+    execution, storage never depends on project, stereotypes live in the right layer.
+  - `ApiExceptionHandlerTest` (6), `AuditEventTest` (3): run without a database.
+  - `SchemaIntegrationTest` (7, Testcontainers `pgvector/pgvector:0.8.7-pg18`): 30 tables + extensions + PG >= 18,
+    Appendix B cross-project isolation (SQLSTATE 23503), Ch.15.9 hybrid search (project 1 hit, project 2 empty),
+    case-insensitive email uniqueness, audit insert, `/actuator/health` UP, unknown route returns problem JSON.
+    **Skipped (not failed) when Docker is absent.**
+
+**Verification done without Docker** (ad hoc, not committed): the migration, the Appendix B isolation test and the
+hybrid search were run on PostgreSQL 16 + pgvector from the `pgserver` pip package. Result: 30 tables, isolation
+PASS, hybrid search returned the project 1 chunk and no rows for project 2. That build lacks `citext`, so a
+plain-text `citext` domain was substituted for that check only.
+
+**Run and test**
+```bash
+source scripts/env.sh
+(cd backend/api && mvn -B test)       # 22 pass; 7 integration tests run only when Docker is reachable
+scripts/dev-up.sh && scripts/run-api.sh   # API on :8080, Flyway migrates; then: curl localhost:8080/actuator/health
+```
+
+**U01 becomes DONE when** Docker is installed, `mvn -B test` reports 29 passed / 0 skipped, and `run-api.sh`
+starts against the Compose database.
+
+**Next unit**: U02, authentication and users.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -65,12 +105,16 @@ U00 becomes DONE when `check-env.sh` exits 0 and `smoke-infra.sh` passes.
 | D2 | U00 | Toolchain on PATH via `source scripts/env.sh`, not the shell profile | Editing `~/.bashrc` was not permitted; the user can add the line themselves |
 | D3 | U00 | npm instead of pnpm | pnpm not installed; the master prompt allows either |
 | D4 | U00 | Versions: Spring Boot 4.2.0 (blueprint suggests 4.2 or the latest 4.1), pgvector 0.8.7, Redis 8.12.1, SeaweedFS 4.56 | Latest available on 2026-12-07; all within the blueprint's stated lines |
+| D5 | U01 | Each module is split into `web` / `service` / `repository` / `domain` sub-packages, so blueprint paths such as `project/ProjectAccess.java` become `project/service/ProjectAccess.java` | Three-layer rule from the master prompt |
+| D6 | U01 | `ApiException` carries the status as `int`, not Spring `HttpStatus` (blueprint App. D) | Business layer must not import HTTP types |
+| D7 | U01 | Java 25 + Boot 4.2.0, not App. D's `pom.xml` (Java 21 + Boot 4.1.3) | Ch.18 recommends Java 25 and starting on 4.2 |
 
 ## Assumptions
 
 | # | Unit | Assumption |
 |---|---|---|
 | A1 | U00 | Python runtime will pin CPython 3.12 via uv in U05 (system Python is 3.14; 3.12 is safest for Docling/torch wheels). Re-check then. |
+| A3 | U01 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` keep the blueprint's shape (no `project_id`). They are reachable only through `agent_executions`, which is project-scoped, and only Java writes them. Revisit if row-level security (Phase 8) needs it. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -85,12 +129,13 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | U11/U12 |
 | Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | U11/U12 |
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | U02 |
-| `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | U01 (decide) |
+| `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | U08 |
 | Active quota counts CREATED/QUEUED/RUNNING; `ix_exec_active` also includes WAITING_FOR_USER | U06 |
 | Per-conversation one-active-execution limit missing from the example service | U06 |
-| Appendix D `pom.xml` says Java 21 + Boot 4.1.3; stack says Java 25 + Boot 4.2 | U01 (use 25 + 4.2.0) |
+| Appendix D `pom.xml` says Java 21 + Boot 4.1.3; stack says Java 25 + Boot 4.2 | Decided in U01: 25 + 4.2.0 (D7) |
 
 ## Known issues
 
-None yet.
+- Docker is not installed (needs sudo), so the Compose services and the Testcontainers integration tests cannot run yet.
+- Maven prints a JNA "restricted method" warning on Java 25 (from Testcontainers); harmless.
