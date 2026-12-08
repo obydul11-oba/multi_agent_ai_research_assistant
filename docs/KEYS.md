@@ -43,8 +43,10 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `PARSER_TIMEOUT_S`, `PARSER_MEMORY_MB` | No (600, 0 = no limit) | U10 | Time and address-space limit of one parse in its sandboxed process. |
 | `MALWARE_SCANNER`, `CLAMD_HOST`, `CLAMD_PORT` | No (`none`, localhost, 3310) | U10 | `clamav` scans each upload through a clamd daemon (run one yourself, e.g. the `clamav/clamav` image); `none` records the file as not scanned. |
 | `INGEST_CONCURRENCY`, `INGEST_PROGRESS_S` | No (1, 30) | U10 | Documents one ingestion worker processes at once (parsing is CPU-heavy), and how often it renews its 120 s lease. |
-| `OPENALEX_API_KEY` | Recommended | U12 | Free key from openalex.org (account settings). Without it, OpenAlex use is limited. |
-| `CROSSREF_MAILTO` | Recommended | U12 | Your contact email; puts requests in Crossref's "polite" pool. No signup. |
-| `SEMANTIC_SCHOLAR_API_KEY` | Optional | U12 | Request at semanticscholar.org/product/api. The adapter is off when blank. |
+| `SCHOLARLY_PROVIDER` | No (`fake`) | U12 | `fake` (default: deterministic made-up records under DOI prefix 10.5555, no network, no key) or `live` (OpenAlex, Crossref, DataCite and doi.org). |
+| `OPENALEX_API_KEY` | Recommended with `live` | U12 | Free key from openalex.org (account settings). Without it, OpenAlex use is limited. |
+| `OPENALEX_DAILY_SEARCHES` | No (1000) | U12 | OpenAlex searches allowed per UTC day across all workers; past it, search falls back to Crossref (DOI lookups are not counted). |
+| `CROSSREF_MAILTO` | Recommended with `live` | U12 | A contact email; puts requests in Crossref's faster "polite" pool. No signup. Sent to Crossref only. |
+| `SEMANTIC_SCHOLAR_API_KEY` | No | later | Not used yet: no Semantic Scholar adapter in U12 (D53). |
 
 Later units add more settings; they are listed here when introduced.

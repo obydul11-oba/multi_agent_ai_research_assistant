@@ -3,11 +3,14 @@ package ai.researchworkspace.knowledge.repository;
 import ai.researchworkspace.knowledge.domain.ChunkFacts;
 import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.domain.Passage;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -235,6 +238,63 @@ public class KnowledgeRepository {
                   AND metadata ->> 'origin' = 'UPLOAD' AND NOT coalesce((metadata ->> 'userEdited')::boolean, false)
                 """).param("p", projectId).param("s", sourceId).param("t", title).param("fp", fingerprint)
                 .param("a", authorsJson).param("y", year).param("venue", venue).param("doi", doi)
+                .param("m", metadataJson).update();
+    }
+
+    /** A source to insert from a discovery run (Ch.12.3); JSON columns are passed as text. */
+    public record NewSource(UUID projectId, String title, String fingerprint, String authorsJson, Integer year,
+                            String venue, String doi, String url, String externalIdsJson, String metadataJson,
+                            String verificationStatus, Instant verifiedAt, UUID executionId,
+                            UUID duplicateOfId) {}
+
+    /** An existing, non-duplicate source with a given title fingerprint (Ch.24.5 candidates for a merge). */
+    public record SourceMatch(UUID id, String firstAuthor, Integer year) {}
+
+    /** The project's source holding this DOI, ignoring merge proposals (DOIs are unique per project, Ch.17.4). */
+    public Optional<UUID> sourceWithDoi(UUID projectId, String doi) {
+        return jdbc.sql("""
+                SELECT id FROM project_sources WHERE project_id = :p AND doi = :doi AND duplicate_of_id IS NULL
+                """).param("p", projectId).param("doi", doi).query(UUID.class).optional();
+    }
+
+    public List<SourceMatch> sourcesWithFingerprint(UUID projectId, String fingerprint) {
+        return jdbc.sql("""
+                SELECT id, authors ->> 0 AS first_author, publication_year FROM project_sources
+                WHERE project_id = :p AND title_fingerprint = :fp AND duplicate_of_id IS NULL
+                ORDER BY created_at, id LIMIT 20
+                """).param("p", projectId).param("fp", fingerprint)
+                .query((rs, n) -> new SourceMatch(rs.getObject("id", UUID.class), rs.getString("first_author"),
+                        rs.getObject("publication_year", Integer.class))).list();
+    }
+
+    public UUID insertDiscoveredSource(NewSource s) {
+        return jdbc.sql("""
+                INSERT INTO project_sources (project_id, source_type, title, title_fingerprint, authors,
+                  publication_year, venue, doi, url, external_ids, metadata, verification_status, verified_at,
+                  inclusion, discovered_by_execution_id, duplicate_of_id)
+                VALUES (:p, 'PAPER', :t, :fp, cast(:a AS jsonb), :y, :venue, cast(:doi AS citext), :url,
+                  cast(:ext AS jsonb), cast(:m AS jsonb), :vs, :va, 'CANDIDATE', :ex, :dup)
+                RETURNING id
+                """).param("p", s.projectId()).param("t", s.title()).param("fp", s.fingerprint())
+                .param("a", s.authorsJson()).param("y", s.year()).param("venue", s.venue()).param("doi", s.doi())
+                .param("url", s.url()).param("ext", s.externalIdsJson()).param("m", s.metadataJson())
+                .param("vs", s.verificationStatus())
+                .param("va", s.verifiedAt() == null ? null : Timestamp.from(s.verifiedAt()))
+                .param("ex", s.executionId()).param("dup", s.duplicateOfId()).query(UUID.class).single();
+    }
+
+    /**
+     * Ch.24.4 for an uploaded paper: the platform's check of the DOI printed in it. Same guard as enrichment: only an
+     * UNVERIFIED upload the user has not edited, and only while the source still holds that DOI.
+     */
+    public int verifyUploadedPaper(UUID projectId, UUID sourceId, String doi, String status, String metadataJson) {
+        return jdbc.sql("""
+                UPDATE project_sources SET verification_status = :vs,
+                  verified_at = CASE WHEN :vs = 'UNVERIFIED' THEN NULL ELSE now() END,
+                  metadata = metadata || cast(:m AS jsonb)
+                WHERE project_id = :p AND id = :s AND verification_status = 'UNVERIFIED' AND doi = cast(:doi AS citext)
+                  AND metadata ->> 'origin' = 'UPLOAD' AND NOT coalesce((metadata ->> 'userEdited')::boolean, false)
+                """).param("p", projectId).param("s", sourceId).param("doi", doi).param("vs", status)
                 .param("m", metadataJson).update();
     }
 }

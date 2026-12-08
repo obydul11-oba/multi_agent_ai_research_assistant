@@ -6,12 +6,14 @@ AGENT_VERSION_UNAVAILABLE for them rather than guessing.
 """
 from agent_runtime.agents.base import BaseAgent
 from agent_runtime.agents.literature_review import LiteratureReviewAgent
+from agent_runtime.agents.research_discovery import ResearchDiscoveryAgent
 from agent_runtime.catalog.manifests import load_manifests
 from agent_runtime.registry.agent_registry import AgentRegistry
 
 #: agent id -> class. Grows unit by unit (U12 discovery, U14 gap, U18-U20 the rest).
 AGENT_CLASSES: dict[str, type[BaseAgent]] = {
     "literature-review": LiteratureReviewAgent,
+    "research-discovery": ResearchDiscoveryAgent,
 }
 
 

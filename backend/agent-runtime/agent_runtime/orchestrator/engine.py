@@ -12,7 +12,12 @@ U11 (Phase 5): ``retrieve`` also reads the project's knowledge from the Core (he
 outputs, conversation), folds older messages into the rolling summary, and fits everything to the Ch.8.2 budgets;
 the result carries the full ``context_manifest``. With an ``EvidenceChecker`` a ``check`` node runs after
 ``validate``: entailment and numeric verdicts per quote (Ch.24.3-24.4), returned as ``evidence_checks``.
+
+U12: every tool call is recorded (``tool_records``) so an agent can check its output against what the tools really
+returned (``BaseAgent.verify_tools``); agents that work from tools may run without project passages; and with a
+``SourceVerifier`` the ``check`` node also verifies every candidate source (Ch.24.4), returned as ``source_checks``.
 """
+from datetime import UTC, datetime
 import logging
 import json
 import time
@@ -65,15 +70,17 @@ class State(TypedDict, total=False):
     manifest: dict
     limitations: list[str]
     evidence_checks: list[dict]
+    tool_records: list[dict]
+    source_checks: list[dict]
 
 
 class ExecutionEngine:
     def __init__(self, agents: AgentRegistry, tools: ToolRegistry, llm: LLMGateway,
                  core: CoreApi, checkpointer: BaseCheckpointSaver, tool_log=lambda r: None,
-                 usage_log=lambda r: None, checker: EvidenceChecker | None = None):
+                 usage_log=lambda r: None, checker: EvidenceChecker | None = None, sources: Any = None):
         self.agents, self.tools, self.llm = agents, tools, llm
         self.core, self.checkpointer, self.tool_log = core, checkpointer, tool_log
-        self.usage_log, self.checker = usage_log, checker
+        self.usage_log, self.checker, self.sources = usage_log, checker, sources
 
     async def _guard(self, spec: ExecutionSpec, tokens: int) -> None:
         if await self.core.cancel_requested(spec):
@@ -90,7 +97,7 @@ class ExecutionEngine:
             await self._guard(spec, 0)
             await self.core.emit(spec, "stage", {"name": "retrieving_context"})
             found = await self.core.search_knowledge(spec, agent.retrieval_queries(data))
-            if not found:
+            if not found and agent.needs_passages:
                 raise AgentError(ErrorClass.INPUT, "NO_CONTEXT", "no readable passages found")
             context = await self.core.project_context(spec)
             summary, through = await self._summary(spec, context)
@@ -127,15 +134,19 @@ class ExecutionEngine:
         async def run_tools(state: State) -> State:
             gateway = ToolGateway(self.tools, cfg.tools, spec, state.get("tool_used", {}), self.tool_log)
             messages = list(state["messages"])
+            records = list(state.get("tool_records", []))
             for call in state["pending_calls"]:
                 if call["name"] == "ask_user":
                     continue
                 await self._guard(spec, state["tokens"])
+                at = datetime.now(UTC).isoformat()
                 result = await gateway.invoke(call["call_id"], call["name"], call["arguments"])
+                records.append({"tool_id": call["name"], "arguments": call["arguments"], "at": at,
+                                "outcome": result.get("outcome"), "data": result.get("data")})
                 body = json.dumps(result).replace("<", "\\u003c")
                 messages.append({"role": "tool", "call_id": call["call_id"],
                                  "content": f"<untrusted_data>{body}</untrusted_data>"})
-            return {"messages": messages, "tool_used": dict(gateway.used),
+            return {"messages": messages, "tool_used": dict(gateway.used), "tool_records": records,
                     "tool_rounds": state.get("tool_rounds", 0) + 1}
 
         def ask(state: State) -> State:
@@ -161,6 +172,8 @@ class ExecutionEngine:
                 return {"messages": state["messages"] + [fix], "repairs": state.get("repairs", 0) + 1}
             passages = [Passage.model_validate(p) for p in state["passages"]]
             checked, notes = agent.verify(parsed, passages)
+            checked, tool_notes = agent.verify_tools(checked, state.get("tool_records", []), data)
+            notes = notes + tool_notes
             extra = [x for x in state.get("limitations", []) if x not in checked.limitations]
             if extra:
                 checked = checked.model_copy(update={"limitations": checked.limitations + extra})
@@ -168,10 +181,16 @@ class ExecutionEngine:
 
         async def check(state: State) -> State:
             await self.core.emit(spec, "stage", {"name": "verifying_evidence"})
-            parsed = agent.output_model.model_validate(state["output"])
-            checked, checks, notes = await self.checker.check(parsed, spec.execution_id, spec.attempt_no)
-            return {"output": checked.model_dump(mode="json"), "evidence_checks": checks,
-                    "notes": state.get("notes", []) + notes}
+            out: State = {"evidence_checks": [], "source_checks": []}
+            output, notes = state["output"], list(state.get("notes", []))
+            if self.checker is not None:
+                parsed = agent.output_model.model_validate(output)
+                checked, checks, more = await self.checker.check(parsed, spec.execution_id, spec.attempt_no)
+                output, out["evidence_checks"] = checked.model_dump(mode="json"), checks
+                notes += more
+            if self.sources is not None and output.get("candidates"):
+                out["source_checks"] = await self.sources.check(output["candidates"])
+            return {**out, "output": output, "notes": notes}
 
         g = StateGraph(State)
         for name, fn in [("retrieve", retrieve), ("model", model), ("tools", run_tools),
@@ -183,7 +202,7 @@ class ExecutionEngine:
                                 ["tools", "validate"])
         g.add_edge("tools", "ask")
         g.add_edge("ask", "model")
-        done = "check" if self.checker is not None else END
+        done = "check" if self.checker is not None or self.sources is not None else END
         g.add_conditional_edges("validate", lambda s: done if "output" in s else "model", [done, "model"])
         g.add_edge("check", END)
         return g.compile(checkpointer=self.checkpointer)
@@ -226,4 +245,5 @@ class ExecutionEngine:
                 "validation_notes": result["notes"], "tokens": result["tokens"],
                 "context_chunk_ids": [p["chunk_id"] for p in result.get("passages", [])],
                 "context_manifest": result.get("manifest") or {},
-                "evidence_checks": result.get("evidence_checks", [])}
+                "evidence_checks": result.get("evidence_checks", []),
+                "source_checks": result.get("source_checks", [])}

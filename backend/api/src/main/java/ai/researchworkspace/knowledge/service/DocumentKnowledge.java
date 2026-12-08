@@ -1,5 +1,6 @@
 package ai.researchworkspace.knowledge.service;
 
+import ai.researchworkspace.knowledge.domain.Source;
 import ai.researchworkspace.knowledge.domain.TitleFingerprint;
 import ai.researchworkspace.knowledge.repository.KnowledgeRepository;
 import java.util.ArrayList;
@@ -39,7 +40,8 @@ public class DocumentKnowledge {
 
     /**
      * Ch.22.1 "Metadata": title, authors, year, venue, DOI and abstract found in the file go onto the uploaded paper's
-     * source, which stays UNVERIFIED until it is checked against Crossref or OpenAlex (U11/U12). Values are
+     * source. When the worker checked the printed DOI against its registry (Ch.24.4), that result becomes the
+     * source's verification status; otherwise it stays UNVERIFIED. Values are
      * sanitised here: the worker's extraction is untrusted input. A DOI another source already holds is kept only in
      * the metadata, because DOIs are unique per project.
      */
@@ -70,6 +72,18 @@ public class DocumentKnowledge {
         knowledge.enrichUploadedPaper(projectId, sourceId, title, title == null ? null : TitleFingerprint.of(title),
                 authors.isEmpty() ? null : json.writeValueAsString(authors), year, venue, doi,
                 json.writeValueAsString(meta));
+        if (doi != null && extracted.get("verification") instanceof Map<?, ?> v
+                && v.get("status") instanceof String status && Source.VERIFICATION_STATUSES.contains(status)) {
+            Map<String, Object> check = new LinkedHashMap<>();
+            check.put("registry", text(v.get("registry"), 50));
+            List<String> wrong = new ArrayList<>();
+            if (v.get("mismatches") instanceof List<?> l) {
+                l.stream().limit(10).map(m -> text(m, 300)).filter(m -> m != null).forEach(wrong::add);
+            }
+            check.put("mismatches", wrong);
+            knowledge.verifyUploadedPaper(projectId, sourceId, doi, status,
+                    json.writeValueAsString(Map.of("verification", check)));
+        }
     }
 
     private static String text(Object value, int max) {

@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     command_group: str = "agent-workers"
     dead_letter_stream: str = "rw:agent-commands:dead"
 
+    # ---- Scholarly sources for academic_search, citation_lookup, doi_validator (Ch.16.2-16.3, Ch.24.4) ----
+    scholarly_provider: Literal["fake", "live"] = "fake"       # live: OpenAlex, Crossref, DataCite, doi.org
+    openalex_api_key: str | None = None                        # optional; raises OpenAlex's free allowance
+    crossref_mailto: str | None = None                         # optional contact address: Crossref polite pool
+    openalex_daily_searches: int = Field(default=1000, ge=0)   # search calls per UTC day across workers
+
     # ---- Evidence verification (Ch.24.3-24.4): one fast-alias judge call per completed run ----
     verification_enabled: bool = True
 

@@ -29,6 +29,8 @@ def normalise(text: str) -> str:
 class BaseAgent(ABC):
     input_model: ClassVar[type[BaseModel]]
     output_model: ClassVar[type[AgentOutput]]
+    #: False for agents that work from tools (e.g. discovery): a project without readable passages is not an error.
+    needs_passages: ClassVar[bool] = True
 
     def __init__(self, config: AgentConfig):
         self.config = config
@@ -68,3 +70,9 @@ class BaseAgent(ABC):
                 notes.append(f"downgraded to UNVERIFIED: {claim.statement[:60]}")
             claims.append(claim.model_copy(update=update))
         return output.model_copy(update={"claims": claims}), notes
+
+    def verify_tools(self, output: AgentOutput, tool_records: list[dict], data: BaseModel
+                     ) -> tuple[AgentOutput, list[str]]:
+        """Checks the output against what the tools actually returned in this run. ``tool_records`` holds one
+        ``{tool_id, arguments, outcome, data, at}`` per call, in call order. Default: nothing to check."""
+        return output, []

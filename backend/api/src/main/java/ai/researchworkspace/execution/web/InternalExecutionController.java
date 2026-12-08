@@ -8,6 +8,7 @@ import ai.researchworkspace.conversation.domain.ConversationContext;
 import ai.researchworkspace.conversation.domain.Message;
 import ai.researchworkspace.execution.service.ExecutionContextService;
 import ai.researchworkspace.execution.service.WorkerService.EvidenceCheck;
+import ai.researchworkspace.execution.service.WorkerService.SourceCheck;
 import ai.researchworkspace.execution.service.WorkerService.SearchResult;
 import ai.researchworkspace.knowledge.domain.ContextFinding;
 import ai.researchworkspace.knowledge.domain.DocumentAvailability;
@@ -88,7 +89,15 @@ class InternalExecutionController {
     record ResultRequest(@NotBlank String status, Map<String, Object> output, Map<String, Object> question,
                          List<String> validationNotes, Long tokens, Map<String, Object> contextManifest,
                          String errorClass, String errorCode, String errorMessage, Boolean retryable,
-                         @Min(0) Integer retryAfterSeconds, @Size(max = 2_000) List<@Valid EvidenceCheckItem> evidenceChecks) {}
+                         @Min(0) Integer retryAfterSeconds,
+                         @Size(max = 2_000) List<@Valid EvidenceCheckItem> evidenceChecks,
+                         @Size(max = 500) List<@Valid SourceCheckItem> sourceChecks) {}
+
+    /** The platform's verification of candidate source {@code candidateIndex} of a discovery output (Ch.24.4). */
+    record SourceCheckItem(@NotNull @Min(0) Integer candidateIndex,
+                           @NotBlank @Pattern(regexp = "VERIFIED|MISMATCH|NOT_FOUND|RETRACTED|UNVERIFIED") String status,
+                           @Size(max = 50) String registry, @Size(max = 10) List<@Size(max = 300) String> mismatches,
+                           Instant checkedAt) {}
 
     /** Entailment verdict for evidence {@code evidenceIndex} of claim {@code claimIndex} (Ch.24.3). */
     record EvidenceCheckItem(@NotNull @Min(0) Integer claimIndex, @NotNull @Min(0) Integer evidenceIndex,
@@ -241,7 +250,10 @@ class InternalExecutionController {
                 body.question(), body.validationNotes(), body.contextManifest(), body.errorClass(), body.errorCode(),
                 body.errorMessage(), body.retryAfterSeconds(), body.evidenceChecks() == null ? null
                 : body.evidenceChecks().stream().map(c -> new EvidenceCheck(c.claimIndex(), c.evidenceIndex(),
-                        c.verdict(), c.verifier())).toList()));
+                        c.verdict(), c.verifier())).toList(),
+                body.sourceChecks() == null ? null : body.sourceChecks().stream().map(c -> new SourceCheck(
+                        c.candidateIndex(), c.status(), c.registry(),
+                        c.mismatches() == null ? List.of() : c.mismatches(), c.checkedAt())).toList()));
         return new ResultResponse(s.name());
     }
 }

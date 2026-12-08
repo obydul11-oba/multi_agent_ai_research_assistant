@@ -70,7 +70,7 @@ layers = [
     "agent_runtime.orchestrator : agent_runtime.intent : agent_runtime.ingestion",  # business: engine, workers, intent, ingestion
     "agent_runtime.catalog.manifests",                     # business: manifest loading and validation
     "agent_runtime.agents : agent_runtime.registry : agent_runtime.tools : agent_runtime.knowledge",  # business: agents, registries, tools, context and verification
-    "agent_runtime.llm : agent_runtime.core : agent_runtime.queue : agent_runtime.embeddings",  # data: LLM, Core API, Redis, embedders
+    "agent_runtime.llm : agent_runtime.core : agent_runtime.queue : agent_runtime.embeddings : agent_runtime.scholarly",  # data: LLM, Core API, Redis, embedders
     "agent_runtime.schemas : agent_runtime.errors",        # shared contracts
 ]
 
@@ -86,5 +86,6 @@ name = "Only the orchestrator imports LangGraph (ADR-003: keep it behind the Exe
 type = "forbidden"
 source_modules = ["agent_runtime.agents", "agent_runtime.tools", "agent_runtime.registry", "agent_runtime.llm",
                   "agent_runtime.api", "agent_runtime.catalog", "agent_runtime.schemas", "agent_runtime.intent",
-                  "agent_runtime.ingestion", "agent_runtime.embeddings", "agent_runtime.knowledge"]
+                  "agent_runtime.ingestion", "agent_runtime.embeddings", "agent_runtime.knowledge",
+                  "agent_runtime.scholarly"]
 forbidden_modules = ["langgraph"]

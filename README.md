@@ -94,6 +94,12 @@ Review twice and checks findings with verified evidence, review, sources, search
 Compare embedding models on your own labelled pairs with
 `(cd backend/agent-runtime && uv run python -m agent_runtime.embeddings.benchmark benchmarks/sample-pairs.jsonl)`.
 
+Find papers (Research Discovery): with the API and `scripts/run-worker.sh` running, `python3
+scripts/smoke-discovery.py` runs a discovery and checks that its candidates arrive as CANDIDATE sources, verified,
+without duplicates. By default the scholarly sources are fake (`SCHOLARLY_PROVIDER=fake`); set
+`SCHOLARLY_PROVIDER=live` in `.env` to search OpenAlex and Crossref (see `docs/KEYS.md` for the optional
+`OPENALEX_API_KEY` and `CROSSREF_MAILTO`).
+
 Start the Python agent runtime (internal only, port 8000):
 
 ```bash

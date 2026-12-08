@@ -150,6 +150,23 @@ class IngestionIntegrationTest {
                 .andExpect(jsonPath("$.warnings[0]").value("2 pages have no extractable text"));
     }
 
+    @Test
+    void theWorkersDoiCheckBecomesTheUploadedPapersVerificationStatus() throws Exception {
+        UUID doc = TestDocuments.upload(mvc, owner, projectId, null, "checked.pdf", TestDocuments.pdf("checked"));
+        UUID job = jobOf(doc, 1);
+        claim(job).andExpect(status().isOk());
+        chunks(job, 1, List.of(chunk(0, "TEXT", null, 1, "Checked paper text.", 1))).andExpect(status().isOk());
+        Map<String, Object> metadata = Map.of("title", "Checked Paper", "doi", "10.1234/checked.1",
+                "verification", Map.of("status", "MISMATCH", "registry", "Crossref",
+                        "mismatches", List.of("first author: expected 'Rahman', registry has 'Chen'")));
+        complete(job, 1, Map.of("outcome", "READY", "pageCount", 1, "chunkCount", 1, "embeddingModel", MODEL,
+                "warnings", List.of(), "metadata", metadata)).andExpect(status().isOk());
+        assertThat(one("SELECT s.verification_status || '|' || (s.verified_at IS NOT NULL) || '|'"
+                + " || (s.metadata #>> '{verification,registry}') FROM project_sources s"
+                + " JOIN documents d ON d.source_id = s.id WHERE d.id = '" + doc + "'"))
+                .isEqualTo("MISMATCH|true|Crossref");
+    }
+
     // ---- failures and retries ---------------------------------------------------------------------------------
 
     @Test

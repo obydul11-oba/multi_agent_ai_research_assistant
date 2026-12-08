@@ -46,6 +46,14 @@ class ToolRegistry:
     def get(self, tool_id: str) -> Tool | None:
         return self._tools.get(tool_id)
 
+    def with_tools(self, *tools: Tool) -> "ToolRegistry":
+        """A copy with attempt-bound tools added (e.g. knowledge_search, which needs that attempt's grant)."""
+        copy = ToolRegistry()
+        copy._tools = dict(self._tools)
+        for tool in tools:
+            copy._tools[tool.id] = tool
+        return copy
+
 
 class ToolGateway:
     """Every tool call from every agent passes through invoke()."""

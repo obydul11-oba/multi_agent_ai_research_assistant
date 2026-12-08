@@ -19,7 +19,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U09 | Documents and storage | DONE |
 | U10 | Ingestion pipeline | DONE |
 | U11 | Knowledge Hub | DONE |
-| U12 | Research Discovery agent | TODO |
+| U12 | Research Discovery agent | DONE |
 | U13 | Literature Review agent | TODO |
 | U14 | Research Gap agent and handoffs | TODO |
 | U15 | Frontend foundation | TODO |
@@ -754,6 +754,81 @@ scripts/run-ingestion-worker.sh   # terminal 4
 
 **Next unit**: U12, Research Discovery agent.
 
+## U12: Research Discovery agent
+
+**Built** (blueprint Ch.12.3, Ch.16.2-16.3, Ch.24.4-24.5; Phase 4 of Ch.31.7)
+- Runtime, `agent_runtime.scholarly` (data layer): one record shape (`Work`) for every provider; live clients for
+  OpenAlex (search, title lookup), Crossref (search, DOI record with retraction notices from `updated-by`),
+  DataCite (DOI record) and doi.org (`doiRA`: which agency holds a DOI, if any). Calls are rate-limited per
+  provider in Redis (1-second windows, shared by all workers: OpenAlex 10/s, Crossref list 3/s polite or 1/s public,
+  DOI records 10/s or 5/s, DataCite 5/s), OpenAlex searches count against a daily budget
+  (`OPENALEX_DAILY_SEARCHES`), and results are cached in process for a day. Network errors, 5xx, 429 and a spent
+  budget raise `ScholarlyUnavailable`, which every caller turns into UNVERIFIED, never NOT_FOUND (Ch.24.4).
+  `SCHOLARLY_PROVIDER=fake` (default) gives deterministic records without network or key (D52).
+- Tool adapters (Ch.16.2) behind the existing gateway: `academic_search` (OpenAlex first, Crossref when OpenAlex
+  fails, its budget is spent or it finds fewer than half the limit; A63), `citation_lookup` (by DOI, or by title in
+  two providers with a confident-match flag), `doi_validator` (Ch.24.4 table: NOT_FOUND, MISMATCH, RETRACTED,
+  VERIFIED, UNVERIFIED; A66), `reference_formatter` (APA, IEEE, Harvard, MLA, Chicago author-date, BibTeX; D51),
+  and `knowledge_search` bound to the attempt's grant (scoped search of D47). `web_search` has no adapter until
+  open decision O-3, so the gateway denies it. Each call is recorded with its arguments, time and result.
+- `ResearchDiscoveryAgent`: needs no passages (prerequisite RESEARCH_TOPIC only), asks for the search as JSON, and
+  after validation applies the governing rule in code (D55): a candidate survives only if its provider and record
+  id came back from `academic_search` or `citation_lookup` in this run, and its title, authors, year, venue, DOI,
+  URL, abstract and access status are overwritten from that record. Then year and open-access filters, duplicate
+  merging (same DOI, or same title fingerprint and first author with years at most 2 apart; the published version
+  is kept over a preprint; A67), `max_results`, and a search log rebuilt from the actual `academic_search` calls
+  (query, filters, providers, time, result count). `excluded_count` and `exclusion_reasons` say what was dropped.
+- Platform verification (Ch.24.4): the `check` node verifies every candidate (DOI → `doi_validator` rules; no DOI
+  → title search in the other provider, VERIFIED only on a confident match) and sends the result as
+  `sourceChecks` (D50). The ingestion worker checks the DOI printed in an uploaded paper the same way and sends it as
+  `metadata.verification` (D54).
+- Core: the result body takes `sourceChecks` (validated: index, status, registry, ≤ 10 mismatches, time).
+  `SourceRecorder` writes the candidates of a completed run as CANDIDATE PAPER sources in the completing
+  transaction: authors, year, venue, DOI, URL, external ids, metadata (origin DISCOVERY, provider and record id,
+  abstract, relevance reason, access status, verification registry and mismatches), verification status and time,
+  and `discovered_by_execution_id`. A DOI the project already has is not added again; a source with the same
+  title fingerprint, first author and a year at most 2 apart is added as a merge proposal (`duplicate_of_id`,
+  Ch.24.5). The completion event reports `sourceCount`. `GET .../sources` shows `abstractText`,
+  `relevanceReason` and `accessStatus`. An uploaded paper's source takes the worker's DOI verification while it is
+  still UNVERIFIED, not user-edited, and holds that DOI.
+- Fake LLM: for Discovery it calls `academic_search` (over-fetching so merging still leaves `max_results`) and
+  copies the records' ids exactly, so `LLM_PROVIDER=fake` with `SCHOLARLY_PROVIDER=fake` runs end to end.
+- `scripts/smoke-discovery.py`.
+
+**Tests**: Java 205 (was 202): `DiscoveryIntegrationTest` (2: candidates become CANDIDATE sources with each
+verification status, a known DOI skipped, a preprint's published version stored as a merge proposal, external ids
+and verified time, `sourceCount`, inclusion by the user; an invalid source check is 400) and an ingestion test
+(the worker's DOI check becomes the uploaded paper's status). Python 177 (was 164): live clients against mocked
+HTTP (OpenAlex, Crossref, DataCite, doi.org), budget fallback to Crossref, limiter, normalisation, every
+`doi_validator` outcome, title lookup, source verifier, exact strings for the six reference styles, the governing
+rule (invented records dropped, fields overwritten), an end-to-end Discovery run on the fake providers, the
+attempt-bound knowledge tool, and DOI verification in the ingestion worker (MISMATCH, network failure UNVERIFIED,
+none without a DOI). 3 import contracts kept (`scholarly` in the data layer, no LangGraph).
+
+**Verified live** (Compose stack, API, runtime, agent worker, ingestion worker; fake LLM, embeddings and scholarly
+provider): `smoke-discovery.py` passed 12/12 in 2 s: the run completed with 5 candidates from 2018 on, a search log
+from the real tool call, the preprint merged (3 excluded: 1 duplicate, 2 beyond `max_results`), `academic_search`
+logged OK by the gateway, 5 CANDIDATE sources from DISCOVERY all VERIFIED with relevance reason and access status,
+`sourceCount` 5, a candidate included, and a repeated search added no source. `smoke-api-projects`,
+`smoke-e2e-worker`, `smoke-recommendations`, `smoke-documents`, `smoke-ingestion` and `smoke-knowledge` also pass.
+Live providers were not called (no `OPENALEX_API_KEY` / `CROSSREF_MAILTO` set here); their parsing is covered by
+the mocked-HTTP tests.
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh                # terminal 1
+scripts/run-runtime.sh            # terminal 2
+scripts/run-worker.sh             # terminal 3
+scripts/run-ingestion-worker.sh   # terminal 4
+python3 scripts/smoke-discovery.py
+# real sources: set SCHOLARLY_PROVIDER=live (and ideally OPENALEX_API_KEY, CROSSREF_MAILTO) in .env
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
+**Next unit**: U13, Literature Review agent.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -806,6 +881,12 @@ scripts/run-ingestion-worker.sh   # terminal 4
 | D47 | U11 | The worker's knowledge search takes `documentIds` (narrowing only) and `chunkTypes`, and returns version, end page, chunk type, score and `omittedDocuments` | Ch.8.2's internal search example has these fields; Ch.19.4 shows only queries |
 | D48 | U11 | The fake provider's claims read "The source reports: <quote>" | The old wording included the page number, which the numeric check (rightly) does not find in the quote |
 | D49 | U11 | Evidence shows the document's filename as title when its paper has no source record | Ch.24.1 wants a title on every citation |
+| D50 | U12 | Source verification travels as a top-level `sourceChecks` list in the result body; the completion event adds `sourceCount`; the source view adds `abstractText`, `relevanceReason`, `accessStatus` | Same reason as D44: the output is validated against the agent's schema; Ch.12.3 asks the user to see relevance and access when including |
+| D51 | U12 | `reference_formatter` is a small built-in formatter for the six catalog styles, not a full CSL processor | No maintained CSL processor for Python fits the dependency rules; the six styles cover what agents produce. Missing parts are left out, never invented |
+| D52 | U12 | `SCHOLARLY_PROVIDER=fake` (default) serves deterministic made-up records under Crossref's test prefix 10.5555, flagged "fake" | The master prompt requires the whole system to run with no key; the same switch pattern as `LLM_PROVIDER=fake` |
+| D53 | U12 | No Semantic Scholar adapter | Ch.16.3 makes it enrichment only (1/s); OpenAlex + Crossref already cover search and DOI checks. Added when a unit needs its citation graph |
+| D54 | U12 | The ingestion worker verifies an uploaded paper's DOI and sends `metadata.verification`; the Core applies it | Resolves the gap "verification needs external calls but only Python may make them" without a Core→runtime call |
+| D55 | U12 | The governing rule of Ch.12.3 is enforced in code after validation (unknown records dropped, bibliographic fields copied from the tool record) and the search log is rebuilt from the tool calls | The blueprint states the rule for the model; enforcing it makes it hold even when the model does not follow it |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -873,6 +954,13 @@ scripts/run-ingestion-worker.sh   # terminal 4
 | A60 | U11 | Bulk approval: up to 50 findings, all or nothing; each must be PROPOSED, SUPPORTED, not stale, and all its evidence judged SUPPORTS; otherwise 422 BULK_NOT_ALLOWED lists the refused ids. |
 | A61 | U11 | The 200 labelled pairs of Ch.23.2 must come from the user's own corpus; the repository ships the harness and a 12-pair sample only. A hosted embedding model and a reranker (Ch.23.5, optional) are not added until a benchmark shows they help. |
 | A62 | U11 | Findings are written only when a run COMPLETES; a run cancelled after its output arrived keeps the output but writes no findings. |
+| A63 | U12 | `academic_search` asks OpenAlex first and Crossref when OpenAlex fails, its daily budget is spent, or it returns fewer than half the requested records; the providers asked are logged. |
+| A64 | U12 | OpenAlex daily budget: 1,000 searches per UTC day (`OPENALEX_DAILY_SEARCHES`), counted in Redis across workers; DOI lookups do not count (Ch.16.3 "prefer identifier lookups"). Rate limits use fixed 1-second windows in Redis rather than a token bucket. |
+| A65 | U12 | The contact address is sent to Crossref (polite pool) and in the User-Agent only when `CROSSREF_MAILTO` is set; nothing personal is sent otherwise. |
+| A66 | U12 | MISMATCH thresholds: normalised title similarity below 0.90, a different first-author family name, or years more than 1 apart. A title match is confident at ≥ 0.95 with author and year agreeing. A DOI that exists but whose metadata cannot be read is VERIFIED only when nothing was expected of it. |
+| A67 | U12 | Same work (Ch.24.5): same DOI, or same title fingerprint and first author with years at most 2 apart (preprint and publication). The runtime keeps the published version within one run; the Core skips DOIs already in the project and stores a fingerprint match as a merge proposal for the user. |
+| A68 | U12 | A run verifies at most 100 candidates, 4 at a time; the Core stores at most 200. `verified_at` is the time of the check; UNVERIFIED leaves it empty. |
+| A69 | U12 | The fake scholarly provider can look up only the DOIs it produced in the same worker process; any other DOI is UNVERIFIED (never NOT_FOUND). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -884,8 +972,9 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | Done in U11 (D43) |
 | No internal endpoints backing `pdf_reader` / `pdf_table_extractor` | U13 (the scoped search of D47 is their base) |
 | Who writes the rolling conversation summary is unspecified | Decided in U11 (D42) |
-| Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | U12 |
-| Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | Claims: decided in U11 (D40); Discovery: U12 |
+| Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | Done in U12 (D54, D50) |
+| Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | Claims: decided in U11 (D40); Discovery: done in U12 |
+| A merge proposal (`duplicate_of_id`) has no route to confirm or dismiss it (Ch.24.5 "the user confirms") | U15 (sources view) |
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | Decided in U08 (D26) |
@@ -906,6 +995,11 @@ Found during the first full read (details in the analysis of 2026-12-07):
   from your corpus before choosing a model (Ch.23.2).
 - The registration rate limit (10 per IP per hour) also applies to the smoke scripts; running many of them in a row
   gives 429. Locally: `docker exec rw-redis-1 redis-cli DEL rw:rl:auth:register:ip:127.0.0.1`.
+
+- Live scholarly providers (`SCHOLARLY_PROVIDER=live`) are tested against recorded response shapes only; the first
+  run with real OpenAlex and Crossref should be watched for parsing gaps.
+- The fake scholarly provider keeps its records in the worker process: after a worker restart, its earlier DOIs
+  verify as UNVERIFIED.
 
 - VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
   "Unresolved compilation problems", run `mvn clean test`.

@@ -30,6 +30,7 @@ from agent_runtime.core.client import Claim, CoreClient, CoreUnavailable, Supers
 from agent_runtime.embeddings.base import Embedder
 from agent_runtime.errors import AgentError, ErrorClass
 from agent_runtime.knowledge.verification import EvidenceChecker
+from agent_runtime.tools.adapters import knowledge_tool
 from agent_runtime.llm.gateway import LLMGateway
 from agent_runtime.orchestrator.engine import ExecutionEngine
 from agent_runtime.queue.commands import Command, CommandQueue
@@ -73,6 +74,19 @@ class AttemptCore:
                                                           embedding_model=self.embedder.model)
         self.lexical_only = True
         return await self.client.search_knowledge(spec, self.claim.grant, queries)
+
+    async def tool_search(self, query: str, document_ids: list[str], chunk_types: list[str], limit: int
+                          ) -> tuple[list[Passage], list[str]]:
+        """Backs the knowledge_search tool for this attempt; hybrid when the query can be embedded."""
+        vector, model = None, None
+        if self.embedder is not None:
+            try:
+                [vector] = await self.embedder.embed([query])
+                model = self.embedder.model
+            except Exception:
+                log.warning("query embedding failed; tool search is lexical", exc_info=True)
+        return await self.client.search_scoped(self.spec, self.claim.grant, query, document_ids, chunk_types, limit,
+                                               vector, model)
 
     async def project_context(self, spec: ExecutionSpec) -> dict | None:
         return await self.client.context(spec, self.claim.grant)
@@ -121,9 +135,9 @@ class Worker:
                  llm: LLMGateway, checkpointer: BaseCheckpointSaver, worker_id: str, concurrency: int = 4,
                  heartbeat_s: float = 15.0, result_window_s: float = 600.0, reclaim_idle_s: float = 120.0,
                  clock: Callable[[], float] = time.time, embedder: Embedder | None = None,
-                 verification: bool = True):
+                 verification: bool = True, sources: Any = None):
         self.queue, self.client, self.agents, self.tools = queue, client, agents, tools
-        self.embedder, self.verification = embedder, verification
+        self.embedder, self.verification, self.sources = embedder, verification, sources
         self.llm, self.checkpointer, self.worker_id = llm, checkpointer, worker_id
         self.concurrency, self.heartbeat_s = concurrency, heartbeat_s
         self.result_window_s, self.reclaim_idle_s = result_window_s, reclaim_idle_s
@@ -202,8 +216,9 @@ class Worker:
         spec = claim.spec
         core = AttemptCore(self.client, self.queue, claim, self.embedder)
         checker = EvidenceChecker(self.llm, core.usage_log) if self.verification else None
-        engine = ExecutionEngine(self.agents, self.tools, self.llm, core, self.checkpointer,
-                                 core.tool_log, core.usage_log, checker)
+        tools = self.tools.with_tools(knowledge_tool(core.tool_search))
+        engine = ExecutionEngine(self.agents, tools, self.llm, core, self.checkpointer,
+                                 core.tool_log, core.usage_log, checker, self.sources)
         run = asyncio.create_task(self._run(engine, core, claim))
         stopped: dict[str, Any] = {}
         beat = asyncio.create_task(self._heartbeat(command, core, run, stopped))
@@ -261,7 +276,8 @@ class Worker:
         manifest = result.get("context_manifest") or {"chunkIds": result["context_chunk_ids"]}
         return {"status": "COMPLETED", "output": result["output"], "validationNotes": result["validation_notes"],
                 "tokens": result["tokens"], "contextManifest": manifest,
-                "evidenceChecks": result.get("evidence_checks", [])}
+                "evidenceChecks": result.get("evidence_checks", []),
+                "sourceChecks": result.get("source_checks", [])}
 
     async def _heartbeat(self, command: Command, core: AttemptCore, run: asyncio.Task, stopped: dict) -> None:
         """Renews the lease and flushes logs every ``heartbeat_s``; stops the run on cancel or supersession."""
@@ -326,6 +342,9 @@ async def serve() -> None:
     from redis.asyncio import Redis
 
     from agent_runtime.embeddings.factory import create_embedder
+    from agent_runtime.scholarly.factory import create_scholarly
+    from agent_runtime.tools.adapters import build_tool_registry
+    from agent_runtime.tools.citations import SourceVerifier
     from agent_runtime.llm.factory import build_llm_gateway
     from agent_runtime.orchestrator.bootstrap import build_agent_registry
     from agent_runtime.orchestrator.checkpoint import postgres_checkpointer
@@ -338,6 +357,7 @@ async def serve() -> None:
         raise SystemExit("RUNTIME_DATABASE_URL is not set (see docs/KEYS.md)")
     worker_id = settings.worker_id or f"{socket.gethostname()}-{os.getpid()}"
     redis = Redis.from_url(settings.redis_url)
+    scholarly = create_scholarly(settings, redis)
     client = CoreClient(settings.core_api_url, settings.agent_runtime_private_key)
     queue = CommandQueue(redis, settings.command_stream, settings.command_group, worker_id,
                          settings.dead_letter_stream)
@@ -347,16 +367,19 @@ async def serve() -> None:
         loop.add_signal_handler(sig, stop.set)
     try:
         async with postgres_checkpointer(settings.runtime_database_url) as saver:
-            worker = Worker(queue, client, build_agent_registry(), ToolRegistry(), build_llm_gateway(settings),
+            worker = Worker(queue, client, build_agent_registry(), build_tool_registry(scholarly),
+                            build_llm_gateway(settings),
                             saver, worker_id, settings.worker_concurrency, settings.worker_heartbeat_s,
                             settings.worker_result_retry_s, settings.worker_reclaim_idle_s,
-                            embedder=create_embedder(settings), verification=settings.verification_enabled)
+                            embedder=create_embedder(settings), verification=settings.verification_enabled,
+                            sources=SourceVerifier(scholarly))
             log.info("worker %s reading %s as %s (concurrency %s)", worker_id, settings.command_stream,
                      settings.command_group, settings.worker_concurrency)
             await worker.run(stop)
             log.info("worker %s stopped", worker_id)
     finally:
         await client.aclose()
+        await scholarly.aclose()
         await redis.aclose()
 
 

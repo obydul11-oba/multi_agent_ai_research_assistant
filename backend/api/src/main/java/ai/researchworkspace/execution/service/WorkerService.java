@@ -17,6 +17,7 @@ import ai.researchworkspace.execution.repository.ExecutionRepository;
 import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
 import ai.researchworkspace.execution.domain.WorkerReports.Usage;
 import ai.researchworkspace.execution.service.GrantTokens.Grant;
+import ai.researchworkspace.knowledge.domain.DiscoveredSource;
 import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.domain.Evidence;
 import ai.researchworkspace.knowledge.domain.Passage;
@@ -24,6 +25,7 @@ import ai.researchworkspace.knowledge.domain.ProposedFinding;
 import ai.researchworkspace.knowledge.domain.ProposedFinding.ProposedEvidence;
 import ai.researchworkspace.knowledge.service.FindingRecorder;
 import ai.researchworkspace.knowledge.service.KnowledgeQueries;
+import ai.researchworkspace.knowledge.service.SourceRecorder;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -61,10 +63,14 @@ public class WorkerService {
     public record Result(String status, Map<String, Object> output, Map<String, Object> question,
                          List<String> validationNotes, Map<String, Object> contextManifest, String errorClass,
                          String errorCode, String errorMessage, Integer retryAfterSeconds,
-                         List<EvidenceCheck> evidenceChecks) {}
+                         List<EvidenceCheck> evidenceChecks, List<SourceCheck> sourceChecks) {}
 
     /** The runtime's entailment verdict for one evidence item of one claim (Ch.24.3, Ch.24.4). */
     public record EvidenceCheck(int claimIndex, int evidenceIndex, String verdict, Map<String, Object> verifier) {}
+
+    /** The platform's verification of candidate {@code candidateIndex} of a discovery output (Ch.24.4). */
+    public record SourceCheck(int candidateIndex, String status, String registry, List<String> mismatches,
+                              Instant checkedAt) {}
 
     /** Passages for a worker search, and the selected documents that could not be searched (Ch.8.2). */
     public record SearchResult(List<Passage> passages, List<DocumentAvailability> omittedDocuments) {}
@@ -77,6 +83,7 @@ public class WorkerService {
     private final ConversationService conversations;
     private final KnowledgeQueries knowledge;
     private final FindingRecorder findings;
+    private final SourceRecorder sources;
     private final SchemaValidator schemas;
     private final ExecutionLimits limits;
     private final Clock clock;
@@ -84,8 +91,8 @@ public class WorkerService {
 
     public WorkerService(ExecutionRepository executions, ExecutionLifecycle lifecycle, ExecutionEvents events,
                          GrantTokens grants, AgentCatalogService agents, ConversationService conversations,
-                         KnowledgeQueries knowledge, FindingRecorder findings, SchemaValidator schemas, ExecutionLimits limits, Clock clock,
-                         JsonMapper json) {
+                         KnowledgeQueries knowledge, FindingRecorder findings, SourceRecorder sources,
+                         SchemaValidator schemas, ExecutionLimits limits, Clock clock, JsonMapper json) {
         this.executions = executions;
         this.lifecycle = lifecycle;
         this.events = events;
@@ -94,6 +101,7 @@ public class WorkerService {
         this.conversations = conversations;
         this.knowledge = knowledge;
         this.findings = findings;
+        this.sources = sources;
         this.schemas = schemas;
         this.limits = limits;
         this.clock = clock;
@@ -369,11 +377,13 @@ public class WorkerService {
         }
         List<UUID> findingIds = findings.recordProposed(e.projectId(), e.id(),
                 proposed(output, r.evidenceChecks(), version.findingCategory()));
+        SourceRecorder.Recorded recorded = sources.recordDiscovered(e.projectId(), e.id(),
+                discovered(output, r.sourceChecks()));
         executions.complete(e.id(), r.contextManifest());
         String summary = output.get("summary") instanceof String s && !s.isBlank() ? s : "The run completed.";
         conversations.appendFromExecution(e.projectId(), e.conversationId(), Message.AuthorType.AGENT, summary, e.id());
         lifecycle.status(e.id(), ExecutionStatus.COMPLETED, Map.of("outputId", outputId.toString(),
-                "findingCount", findingIds.size()));
+                "findingCount", findingIds.size(), "sourceCount", recorded.sourceIds().size()));
         return ExecutionStatus.COMPLETED;
     }
 
@@ -429,6 +439,45 @@ public class WorkerService {
             out.add(new ProposedFinding(type, category, statement, Map.of("claimIndex", i), evidence));
         }
         return out;
+    }
+
+    /** The output's candidate sources (Ch.12.3) with the runtime's verification of each; unchecked are UNVERIFIED. */
+    static List<DiscoveredSource> discovered(Map<String, Object> output, List<SourceCheck> checks) {
+        List<DiscoveredSource> out = new ArrayList<>();
+        if (!(output.get("candidates") instanceof List<?> candidates)) {
+            return out;
+        }
+        Map<Integer, SourceCheck> byIndex = new LinkedHashMap<>();
+        if (checks != null) {
+            checks.stream().filter(Objects::nonNull).forEach(c -> byIndex.put(c.candidateIndex(), c));
+        }
+        for (int i = 0; i < candidates.size(); i++) {
+            if (!(candidates.get(i) instanceof Map<?, ?> c)) {
+                continue;
+            }
+            SourceCheck check = byIndex.get(i);
+            List<String> authors = c.get("authors") instanceof List<?> l
+                    ? l.stream().filter(String.class::isInstance).map(String.class::cast).toList() : List.of();
+            Map<String, String> ids = new LinkedHashMap<>();
+            if (c.get("external_ids") instanceof Map<?, ?> m) {
+                m.forEach((k, v) -> {
+                    if (k != null && v != null) {
+                        ids.put(k.toString(), v.toString());
+                    }
+                });
+            }
+            out.add(new DiscoveredSource(str(c.get("provider")), str(c.get("provider_record_id")),
+                    str(c.get("title")), authors, c.get("year") instanceof Number n ? n.intValue() : null,
+                    str(c.get("venue")), str(c.get("doi")), str(c.get("url")), str(c.get("abstract")), ids,
+                    str(c.get("relevance_reason")), str(c.get("access_status")),
+                    check == null ? "UNVERIFIED" : check.status(), check == null ? null : check.registry(),
+                    check == null ? List.of() : check.mismatches(), check == null ? null : check.checkedAt()));
+        }
+        return out;
+    }
+
+    private static String str(Object o) {
+        return o instanceof String s ? s : null;
     }
 
     /** Chunk ids cited as evidence by claims (AgentOutput.claims[].evidence[].chunk_id). */

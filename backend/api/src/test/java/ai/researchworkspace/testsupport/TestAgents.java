@@ -60,6 +60,13 @@ public final class TestAgents {
     public static void agent(JdbcClient jdbc, AgentCatalogService catalog, String agentId, String description,
                              java.util.List<String> capabilities, java.util.List<String> taskTypes,
                              String prerequisites) {
+        agent(jdbc, catalog, agentId, description, capabilities, taskTypes, prerequisites, "literature-review");
+    }
+
+    /** As above, on the contract schemas of {@code contract} (e.g. {@code research-discovery}). */
+    public static void agent(JdbcClient jdbc, AgentCatalogService catalog, String agentId, String description,
+                             java.util.List<String> capabilities, java.util.List<String> taskTypes,
+                             String prerequisites, String contract) {
         jdbc.sql("INSERT INTO agents (id, name, description) VALUES (:a, :a, :d) ON CONFLICT (id) DO NOTHING")
                 .param("a", agentId).param("d", description).update();
         UUID v = jdbc.sql("SELECT id FROM agent_versions WHERE agent_id = :a AND version = '1.0.0'")
@@ -74,8 +81,8 @@ public final class TestAgents {
                                 repeat('c', 64), cast(:types AS text[]), now())
                             RETURNING id
                             """).param("a", agentId)
-                            .param("in", read("contracts/agents/literature-review/1/input.schema.json"))
-                            .param("out", read("contracts/agents/literature-review/1/output.schema.json"))
+                            .param("in", read("contracts/agents/" + contract + "/1/input.schema.json"))
+                            .param("out", read("contracts/agents/" + contract + "/1/output.schema.json"))
                             .param("pre", prerequisites).param("types", "{" + String.join(",", taskTypes) + "}")
                             .query(UUID.class).single();
                     for (String c : capabilities) {

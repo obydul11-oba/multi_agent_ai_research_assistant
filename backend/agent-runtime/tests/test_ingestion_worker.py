@@ -78,9 +78,10 @@ def command(job="j1", **fields) -> Command:
     return Command("1-0", {"type": "INGEST", "ingestionJobId": job, "schema": "1"} | fields)
 
 
-def worker(core, transfer, queue=None, scanner=None, progress_s=30.0, embedder=None):
+def worker(core, transfer, queue=None, scanner=None, progress_s=30.0, embedder=None, scholarly=None):
     return IngestionWorker(queue or FakeQueue(), core, transfer, embedder or CachingEmbedder(FakeEmbedder()), "w1",
-                           scanner=scanner, parser="pypdf", progress_s=progress_s, parse_timeout_s=60)
+                           scanner=scanner, parser="pypdf", progress_s=progress_s, parse_timeout_s=60,
+                           scholarly=scholarly)
 
 
 def run(c):
@@ -92,6 +93,20 @@ def ingest(data=PAPER, claim=None, objects=None, **kw):
     core, transfer, queue = FakeCore(claim), FakeTransfer(objects or {"mem://source": data}), FakeQueue()
     run(worker(core, transfer, queue, **kw).handle(command()))
     return core, transfer, queue
+
+
+class Registry:
+    """A DOI registry that knows the sample paper's DOI, under a different first author (Ch.24.4 MISMATCH)."""
+    def __init__(self, fail=False):
+        self.fail, self.asked = fail, []
+
+    async def by_doi(self, doi):
+        from agent_runtime.scholarly.base import ScholarlyUnavailable, Work
+        self.asked.append(doi)
+        if self.fail:
+            raise ScholarlyUnavailable("offline")
+        return "Crossref", Work(provider="crossref", record_id=doi, title="Rice Blast Resistance in Irrigated Fields",
+                                authors=["Someone Else"], year=None, doi=doi)
 
 
 # ---- happy path and resume --------------------------------------------------------------------------------------
@@ -254,3 +269,17 @@ def test_loop_reads_ingest_commands_and_stops():
 
     queue, core = run(flow())
     assert queue.acked == ["1-0"] and core.completed[0]["outcome"] == "READY"
+
+
+def test_the_printed_doi_is_checked_against_its_registry_and_a_network_failure_stays_unverified():
+    registry = Registry()
+    core, _, _ = ingest(scholarly=registry)
+    meta = core.completed[0]["metadata"]
+    assert registry.asked == [meta["doi"]]
+    assert meta["verification"]["status"] == "MISMATCH" and meta["verification"]["registry"] == "Crossref"
+    assert meta["verification"]["mismatches"]
+    core, _, _ = ingest(scholarly=Registry(fail=True))
+    assert core.completed[0]["metadata"]["verification"] == {"status": "UNVERIFIED", "registry": None,
+                                                              "mismatches": []}
+    core, _, _ = ingest()
+    assert "verification" not in core.completed[0]["metadata"]

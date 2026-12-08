@@ -34,6 +34,7 @@ from agent_runtime.ingestion.pipeline import PIPELINE_VERSION, process
 from agent_runtime.ingestion.scan import NoScanner, ScanError
 from agent_runtime.queue.commands import Command, CommandQueue
 from agent_runtime.schemas.ingestion import ParsedDocument
+from agent_runtime.tools.citations import validate_doi
 
 log = logging.getLogger("agent_runtime.ingestion")
 
@@ -56,7 +57,9 @@ class IngestionWorker:
     def __init__(self, queue: CommandQueue, client: CoreClient, transfer: ObjectTransfer, embedder: Embedder,
                  worker_id: str, scanner=None, parser: str = "auto", concurrency: int = 1,
                  progress_s: float = 30.0, parse_timeout_s: float = 600.0, parse_memory_mb: int = 0,
-                 result_window_s: float = 600.0, reclaim_idle_s: float = 300.0, embed_batch: int = 32):
+                 result_window_s: float = 600.0, reclaim_idle_s: float = 300.0, embed_batch: int = 32,
+                 scholarly=None):
+        self.scholarly = scholarly
         self.queue, self.client, self.transfer, self.embedder = queue, client, transfer, embedder
         self.worker_id, self.scanner = worker_id, scanner or NoScanner()
         self.parser = sandbox.available_parser(parser)
@@ -221,12 +224,25 @@ class IngestionWorker:
             await self.client.put_chunks(claim, model, [chunk_body(c, v) for c, v in zip(batch, vectors, strict=True)])
         await enter("INDEX")
 
+        if self.scholarly is not None and done.metadata.get("doi"):
+            done.metadata["verification"] = await self._verify(done.metadata)
         quality = dict(done.quality) | {"scan": {"engine": scan.engine, "detail": scan.detail},
                                         "resumedFromChunk": start}
         return {"outcome": done.outcome, "pageCount": parsed.page_count or facts.page_count,
                 "chunkCount": len(done.chunks), "embeddingModel": model,
                 "pipelineVersion": f"{PIPELINE_VERSION}/{parsed.parser}-{parsed.parser_version}"[:100],
                 "warnings": done.warnings[:50], "qualityReport": quality, "metadata": done.metadata}
+
+    async def _verify(self, meta: dict) -> dict:
+        """Ch.24.4: check the DOI printed in an uploaded paper against its registry; failures stay UNVERIFIED."""
+        authors = meta.get("authors") or []
+        try:
+            out = await validate_doi(self.scholarly, meta["doi"], meta.get("title"), authors[0] if authors else None,
+                                     meta.get("year"))
+        except Exception as exc:  # noqa: BLE001 - verification never fails an ingestion
+            log.warning("DOI verification failed: %s", exc)
+            return {"status": "UNVERIFIED", "registry": None, "mismatches": []}
+        return {"status": out.status.value, "registry": out.registry, "mismatches": list(out.mismatches)}
 
     async def _saved_extraction(self, claim: IngestionClaim) -> ParsedDocument | None:
         """Ch.22.1: a retry restarts from the last stage whose output was saved."""
@@ -274,6 +290,7 @@ async def serve() -> None:
 
     from agent_runtime.embeddings.factory import create_embedder
     from agent_runtime.ingestion.scan import create_scanner
+    from agent_runtime.scholarly.factory import create_scholarly
     from agent_runtime.settings import get_settings
 
     settings = get_settings()
@@ -288,7 +305,8 @@ async def serve() -> None:
     worker = IngestionWorker(queue, client, transfer, create_embedder(settings), worker_id,
                              create_scanner(settings), settings.pdf_parser, settings.ingest_concurrency,
                              settings.ingest_progress_s, settings.parser_timeout_s, settings.parser_memory_mb,
-                             settings.worker_result_retry_s, embed_batch=settings.embedding_batch)
+                             settings.worker_result_retry_s, embed_batch=settings.embedding_batch,
+                             scholarly=create_scholarly(settings, redis))
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -302,6 +320,7 @@ async def serve() -> None:
     finally:
         await client.aclose()
         await transfer.aclose()
+        await worker.scholarly.aclose()
         await redis.aclose()
 
 

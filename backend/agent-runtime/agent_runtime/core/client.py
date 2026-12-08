@@ -113,6 +113,24 @@ class CoreClient:
         self._check(r)
         return [Passage.model_validate(p) for p in r.json()["passages"]]
 
+    async def search_scoped(self, spec: ExecutionSpec, grant: str, query: str, document_ids: list[str],
+                            chunk_types: list[str], limit: int, embedding: list[float] | None = None,
+                            embedding_model: str | None = None) -> tuple[list[Passage], list[str]]:
+        """knowledge_search tool: one query, optionally narrowed to documents of the execution and chunk types."""
+        body: dict[str, Any] = {"queries": [query], "limit": limit, "chunkTypes": chunk_types}
+        if document_ids:
+            body["documentIds"] = document_ids
+        if embedding is not None:
+            body |= {"embeddings": [embedding], "embeddingModel": embedding_model}
+        r = await self._send("POST", f"/internal/v1/executions/{spec.execution_id}/knowledge/search",
+                             json=body, grant=grant)
+        if r.status_code == 409:
+            raise Superseded(f"knowledge search: attempt {spec.attempt_no} is no longer current")
+        self._check(r)
+        data = r.json()
+        return ([Passage.model_validate(p) for p in data["passages"]],
+                [d["documentId"] for d in data.get("omittedDocuments", [])])
+
     async def context(self, spec: ExecutionSpec, grant: str) -> dict:
         """GET .../context: project header, notes, approved findings and outputs, conversation (Ch.8.2)."""
         r = await self._send("GET", f"/internal/v1/executions/{spec.execution_id}/context", grant=grant)

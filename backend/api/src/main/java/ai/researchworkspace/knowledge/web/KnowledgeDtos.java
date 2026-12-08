@@ -81,12 +81,16 @@ final class KnowledgeDtos {
 
     record SourceView(UUID sourceId, String sourceType, String title, List<String> authors, Integer year,
                       String venue, String doi, String url, String verificationStatus, String inclusion,
-                      UUID duplicateOfId, String origin, Instant createdAt) {
+                      UUID duplicateOfId, String origin, String abstractText, String relevanceReason,
+                      String accessStatus, Instant createdAt) {
         static SourceView of(Source s) {
-            Object origin = s.metadata().get("origin");
             return new SourceView(s.id(), s.sourceType(), s.title(), s.authors(), s.year(), s.venue(), s.doi(),
-                    s.url(), s.verificationStatus(), s.inclusion(), s.duplicateOfId(),
-                    origin == null ? null : origin.toString(), s.createdAt());
+                    s.url(), s.verificationStatus(), s.inclusion(), s.duplicateOfId(), meta(s, "origin"),
+                    meta(s, "abstract"), meta(s, "relevanceReason"), meta(s, "accessStatus"), s.createdAt());
+        }
+
+        private static String meta(Source s, String key) {
+            return s.metadata().get(key) instanceof String v ? v : null;
         }
     }
 
