@@ -285,3 +285,29 @@ export function documentIds(fields: Field[], values: FormValues): string[] {
   }
   return [...new Set(ids)];
 }
+
+/** Form values for an existing input (e.g. a handoff's proposed input, Ch.14.3), starting from the defaults. */
+export function valuesFromInput(fields: Field[], input: Record<string, unknown> | undefined): FormValues {
+  const values = initialValues(fields);
+  if (!input) return values;
+  for (const f of fields) {
+    const v = input[f.name];
+    if (v === undefined || v === null) continue;
+    values[f.name] = toValue(f, v) ?? values[f.name];
+  }
+  return values;
+}
+
+function toValue(f: Field, v: unknown): FormValue | undefined {
+  switch (f.kind) {
+    case "boolean": return typeof v === "boolean" ? v : undefined;
+    case "number": return typeof v === "number" ? String(v) : undefined;
+    case "list": return Array.isArray(v) ? v.map(String).join("\n") : undefined;
+    case "documents": return Array.isArray(v) ? v.map(String) : undefined;
+    case "object": return v && typeof v === "object" ? valuesFromInput(f.fields ?? [], v as Record<string, unknown>) : undefined;
+    case "objectList": return Array.isArray(v)
+      ? v.map((row) => valuesFromInput(f.fields ?? [], (row ?? {}) as Record<string, unknown>)) : undefined;
+    case "json": return JSON.stringify(v, null, 2);
+    default: return typeof v === "string" ? v : String(v);
+  }
+}

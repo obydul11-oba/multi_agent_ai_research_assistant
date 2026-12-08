@@ -18,6 +18,14 @@ export type Timeline = Schemas["TimelineResponse"];
 export type TimelineEvent = Schemas["TimelineEvent"];
 export type DocumentRow = Schemas["DocumentView"];
 export type DocumentStatusDetail = Schemas["DocumentStatusResponse"];
+export type Finding = Schemas["FindingView"];
+export type FindingDetail = Schemas["FindingDetailView"];
+export type Evidence = Schemas["EvidenceView"];
+export type Source = Schemas["SourceView"];
+export type SearchHit = Schemas["SearchItem"];
+export type Note = Schemas["NoteResponse"];
+export type Handoff = Schemas["HandoffView"];
+export type Passage = Schemas["PassageView"];
 
 /** Ch.11.1 execution states. */
 export type ExecutionStatus = "CREATED" | "QUEUED" | "RUNNING" | "WAITING_FOR_USER" | "COMPLETED" | "FAILED"

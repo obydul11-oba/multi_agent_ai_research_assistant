@@ -67,6 +67,13 @@ export function RunDetails({ executionId, editable, onResumed, showConversationL
       {e.status === "WAITING_FOR_USER" && <Question execution={e} editable={editable} />}
       <Controls execution={e} editable={editable} onResumed={onResumed} />
       {e.status === "COMPLETED" && e.output && <OutputSummary execution={e} />}
+      {e.status === "COMPLETED" && e.output && e.projectId && (
+        <p className="text-sm">
+          <Link className="font-medium text-indigo-800 underline" href={`/projects/${e.projectId}/executions/${e.executionId}`}>
+            Open the full result
+          </Link>
+        </p>
+      )}
       {showConversationLink && e.projectId && e.agentId && e.conversationId && (
         <p className="text-sm">
           <Link className="text-indigo-800 underline" href={workspaceHref(e.projectId, e.agentId, e.conversationId)}>
@@ -149,7 +156,7 @@ function Controls({ execution, editable, onResumed }: {
   );
 }
 
-/** The run's summary as plain text; the full result viewer with claims and evidence is its own screen (U17). */
+/** The run's summary as plain text; claims, evidence and export are on the result screen. */
 function OutputSummary({ execution }: { execution: Execution }) {
   const payload = (execution.output?.payload ?? {}) as Record<string, unknown>;
   const summary = typeof payload.summary === "string" ? payload.summary : undefined;

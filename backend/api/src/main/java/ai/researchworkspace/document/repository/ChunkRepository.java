@@ -1,6 +1,7 @@
 package ai.researchworkspace.document.repository;
 
 import ai.researchworkspace.document.domain.ChunkInput;
+import ai.researchworkspace.document.domain.ChunkView;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,6 +25,23 @@ public class ChunkRepository {
     public ChunkRepository(JdbcClient jdbc, JsonMapper json) {
         this.jdbc = jdbc;
         this.json = json;
+    }
+
+    /** A passage of a document in the project that is not deleted, with its document and version. */
+    public Optional<ChunkView> find(UUID projectId, UUID chunkId) {
+        return jdbc.sql("""
+                SELECT c.id, v.document_id, d.filename, v.version_no, c.chunk_type, c.section_path, c.page_start,
+                       c.page_end, c.content, c.active
+                FROM document_chunks c
+                JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = c.project_id
+                JOIN documents d ON d.id = v.document_id AND d.project_id = c.project_id AND d.deleted_at IS NULL
+                WHERE c.project_id = :p AND c.id = :c
+                """).param("p", projectId).param("c", chunkId)
+                .query((rs, i) -> new ChunkView(rs.getObject("id", UUID.class), rs.getObject("document_id", UUID.class),
+                        rs.getString("filename"), rs.getInt("version_no"), rs.getString("chunk_type"),
+                        rs.getString("section_path"), rs.getInt("page_start"), rs.getInt("page_end"),
+                        rs.getString("content"), rs.getBoolean("active")))
+                .optional();
     }
 
     /** Inserts or replaces the chunk at its ordinal (inactive) and its vector for {@code model}. */

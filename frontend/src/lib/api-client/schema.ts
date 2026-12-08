@@ -308,6 +308,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/chunks/{chunkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["chunk_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/conversations": {
         parameters: {
             query?: never;
@@ -708,6 +724,22 @@ export interface paths {
         patch: operations["source_patch"];
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/sources/{sourceId}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["source_merge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/unarchive": {
         parameters: {
             query?: never;
@@ -1092,6 +1124,9 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        MergeDecision: {
+            decision: string;
+        };
         MessageResponse: {
             attachments?: {
                 [key: string]: unknown;
@@ -1170,6 +1205,23 @@ export interface components {
         PageResponseSourceView: {
             items?: components["schemas"]["SourceView"][];
             nextCursor?: string;
+        };
+        PassageView: {
+            /** Format: uuid */
+            chunkId?: string;
+            chunkType?: string;
+            current?: boolean;
+            /** Format: uuid */
+            documentId?: string;
+            filename?: string;
+            /** Format: int32 */
+            pageEnd?: number;
+            /** Format: int32 */
+            pageStart?: number;
+            section?: string;
+            text?: string;
+            /** Format: int32 */
+            versionNo?: number;
         };
         PostMessageRequest: {
             attachments?: components["schemas"]["Attachment"][];
@@ -1327,6 +1379,7 @@ export interface components {
             /** Format: uuid */
             duplicateOfId?: string;
             inclusion?: string;
+            mergeStatus?: string;
             origin?: string;
             relevanceReason?: string;
             /** Format: uuid */
@@ -1967,6 +2020,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectStatusResponse"];
+                };
+            };
+        };
+    };
+    chunk_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                chunkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassageView"];
                 };
             };
         };
@@ -2768,6 +2844,33 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SourcePatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceView"];
+                };
+            };
+        };
+    };
+    source_merge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                sourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeDecision"];
             };
         };
         responses: {

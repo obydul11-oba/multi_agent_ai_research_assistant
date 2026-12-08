@@ -2,6 +2,7 @@ package ai.researchworkspace.knowledge.web;
 
 import ai.researchworkspace.auth.domain.AuthenticatedUser;
 import ai.researchworkspace.knowledge.service.SourceService;
+import ai.researchworkspace.knowledge.web.KnowledgeDtos.MergeDecision;
 import ai.researchworkspace.knowledge.web.KnowledgeDtos.PageResponse;
 import ai.researchworkspace.knowledge.web.KnowledgeDtos.SourcePatch;
 import ai.researchworkspace.knowledge.web.KnowledgeDtos.SourceView;
@@ -11,6 +12,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -41,6 +43,13 @@ class SourceController {
     SourceView get(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
                    @PathVariable UUID sourceId) {
         return SourceView.of(sources.get(user.id(), projectId, sourceId));
+    }
+
+    /** Confirm or dismiss a merge proposal (Ch.24.5; route added by deviation D80). */
+    @PostMapping("/{sourceId}/merge")
+    SourceView merge(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
+                     @PathVariable UUID sourceId, @Valid @RequestBody MergeDecision body) {
+        return SourceView.of(sources.decideMerge(user.id(), projectId, sourceId, body.decision()));
     }
 
     @PatchMapping("/{sourceId}")

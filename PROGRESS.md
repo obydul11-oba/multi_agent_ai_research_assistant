@@ -24,15 +24,15 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U14 | Research Gap agent and handoffs | DONE |
 | U15 | Frontend foundation | DONE |
 | U16 | Frontend workspace | DONE |
-| U17 | Frontend knowledge and results | TODO |
+| U17 | Frontend knowledge and results | DONE |
 | U18 | Agents: Question/Hypothesis and Methodology | TODO |
 | U19 | Agents: Dataset Discovery and Statistical Analysis | TODO |
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 214 tests, 0 failures, 0 skipped
+**Test suites (2026-12-08, Docker available):** Java 215 tests, 0 failures, 0 skipped
 (`cd backend/api && mvn -B clean test`); Python 198 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept; web 33 unit tests (`cd frontend && npm test`) and 9 Playwright journeys
+`uv run lint-imports`: 3 contracts kept; web 47 unit tests (`cd frontend && npm test`) and 11 Playwright journeys
 (`npm run e2e`, needs the API, runtime, agent worker and ingestion worker running).
 
 ## U00: Environment and repository bootstrap
@@ -1103,6 +1103,74 @@ scripts/run-web.sh                                   # http://localhost:3000
 
 **Next unit**: U17, Frontend knowledge and results.
 
+## U17: Frontend knowledge and results
+
+**Built** (blueprint Ch.21.2 #8 and #11, Ch.21.8, Ch.24.6, Ch.20.8-20.11)
+- Result viewer `/projects/[id]/executions/[executionId]` (Ch.21.2 #11), opened from the run details ("Open the full
+  result"):
+  - Summary rendered by the safe Markdown renderer and labelled "Written by the agent".
+  - Claims grouped by type, each with its type in words and an icon (Supported ✓, AI interpretation ◇,
+    Hypothesis ?, Unverified ⚠; unverified claims also outlined and prefixed). Each cited passage is one button
+    that opens the evidence drawer; each claim links to its finding's review state in Knowledge.
+  - Per agent: Literature Review (comparison matrix with per-cell passages, papers, common findings,
+    disagreements), Research Gap (label, bounded coverage sentence, supporting and counter-evidence), Research
+    Discovery (candidate papers with verification, search log). Other or unknown schemas fall back to the
+    rendered Markdown, shown as text.
+  - Limitations; suggested follow-ups with the agent-generated reason and a link to that run's suggestions.
+  - Export as Markdown (D82): unverified claims are left out unless "Include unverified claims" is ticked; every
+    citation reads "file, p. N, section" and the cited words; a closing line says claim types are automatic checks.
+- Evidence drawer (Ch.24.6, Ch.21.4 EvidenceDrawer): the bibliographic record and its verification status, the
+  automatic support verdict (labelled as such), "Quote not found" when the cited words are not in the passage, the
+  passage with the quote highlighted (whitespace and case ignored), page and section, a note when the passage is from
+  an earlier version, the document's extraction warnings, and "Open the PDF at page N" (short-lived link,
+  `#page=N`, the cited version). Backed by the new passage route (D81).
+- Knowledge `/projects/[id]/knowledge` (Ch.21.2 #8): tabs and filters in the URL.
+  - Findings (Ch.21.4 FindingQueue/FindingCard): status (default "Awaiting review"), type and freshness filters;
+    stale and contradiction flags; evidence with "Open passage"; approve (an unverified finding needs the
+    acknowledgement and a note), reject or withdraw approval, edit the statement (creates a new finding), bulk approve
+    of supported findings; version conflicts and refusals explained in words. Viewers read only.
+  - Search: passages, findings and notes (2-500 characters), "Keyword search only" notice when degraded; passage hits
+    open the drawer, finding hits open the finding.
+  - Sources (Ch.21.4 SourceList): inclusion and verification filters, verification badge, DOI with its domain,
+    the agent's relevance reason labelled, Include/Exclude, and duplicates: "Possible duplicate of ... (found
+    automatically)" with "Confirm merge" / "Keep separate" (D80), "Merged into ..." afterwards.
+  - Notes: create, edit, delete (with a confirm step), "Agents may read this note" switch; bodies rendered safely.
+  - Follow-ups (Ch.21.4 HandoffInbox): waiting or all, optionally one run's; the reason labelled as agent-generated,
+    who suggested it, the suggested agent (or a choice among enabled agents offering the capability, D64), expiry.
+    "Review and start" loads the proposed input into the target agent's schema form for editing; starting opens a
+    conversation "Follow-up: <capability>", accepts with an Idempotency-Key (kept across retries, with the same
+    conversation) and goes to its workspace. Decline.
+- Trust rules (Ch.21.8) in `lib/trust`: `SafeMarkdown` builds React elements only (headings, lists, quotes, tables,
+  code, emphasis, links), so HTML in the text stays text; images are never loaded ("[image not loaded: alt]");
+  links are http(s) only and show their domain, `rel="noopener noreferrer nofollow"` (D83). `ExternalLink`,
+  `ClaimTypeBadge`, `VerificationBadge`.
+- Backend:
+  - `POST /api/v1/projects/{id}/sources/{sourceId}/merge` `{decision: CONFIRM|DISMISS}` (D80, Editor):
+    CONFIRM marks the duplicate merged (`metadata.merge = CONFIRMED`) and excludes it; DISMISS clears
+    `duplicate_of_id`. 409 `NOT_A_MERGE_PROPOSAL` when there is nothing to decide, 409 `DUPLICATE_DOI` when keeping
+    both would repeat a DOI. Audited. Sources carry `mergeStatus` (PROPOSED or MERGED).
+  - `GET /api/v1/projects/{id}/chunks/{chunkId}` (D81, Viewer): the passage text with document, file name, version,
+    page range, section and whether the version is current; 404 for deleted documents and other projects.
+
+**Tests**: Java 215: merge confirm and dismiss (state, audit, refusals), passage read (fields, 404 across
+projects), isolation table entries for both routes. Web unit tests 47 (was 33): safe Markdown (no images, raw HTML
+stays text, link domains, script links dropped), `safeHost`, quote location, claim badge text, Markdown export
+(unverified left out and counted, included on request), the evidence drawer (highlight, page and section, warnings,
+verification, DOI domain, open at page), findings (unverified approval needs acknowledgement and note; version
+conflict in words), merge "Keep separate", follow-up accept (conversation, edited input, Idempotency-Key, workspace),
+schema-form values from an existing input. Playwright journeys 11 (was 9): two PDFs -> literature review on the
+fake provider -> result viewer -> evidence drawer with the highlighted quote -> export (citations, no unverified
+claims) -> claim link -> approve the finding with a note -> search -> notes create/edit/delete; research gap run ->
+follow-up suggestion -> review the proposed input -> start Research Discovery -> run completes -> include a
+candidate source. Axe on every screen.
+
+**Verified live** (Compose stack, API, runtime, agent worker, ingestion worker): 11/11 journeys in 1.4 min.
+`next build` succeeds (result and Knowledge routes partially prerendered).
+
+**Run and test**: as U16.
+
+**Next unit**: U18, Agents: Question/Hypothesis and Methodology.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -1177,14 +1245,18 @@ scripts/run-web.sh                                   # http://localhost:3000
 | D69 | U15 | The web app proxies `/api/*` to the Core (Next.js rewrites in development; the reverse proxy in production, U21) | Same-origin cookie (SameSite=Lax), CSRF header and SSE without CORS (Ch.20.1, Ch.21.7) |
 | D70 | U15 | Tailwind CSS for styling and Radix primitives as the headless component library; `openapi-fetch` + `openapi-typescript` for the generated client | Ch.9 names "a headless component library" but none in particular; these are small and keep components accessible |
 | D71 | U15 | After registering, the web app signs in with the same credentials | Ch.20.3 register starts no session; asking for the password twice in a row adds nothing |
-| D72 | U15 | Project sections built in U16 and U17 (Ask, Agents, Conversations, Documents, Knowledge, Runs) are routed and show a "not available yet" page | The navigation and URLs of Ch.21.2 are fixed now; the screens follow in their units |
-| D73 | U15 | The dashboard has no request box, recent runs or items to review; the project screen has no members list; Settings has no usage | The request box needs a project and the Ask flow (U16); no Ch.20 route lists runs or review items across projects, project members or usage; added with the units that build those views or the routes (U16, U17, U21). U16 added the request box |
+| D72 | U15 | Project sections built in U16 and U17 (Ask, Agents, Conversations, Documents, Knowledge, Runs) are routed and show a "not available yet" page | The navigation and URLs of Ch.21.2 are fixed now; the screens follow in their units. Since U17 every section is built and the placeholder is gone |
+| D73 | U15 | The dashboard has no request box, recent runs or items to review; the project screen has no members list; Settings has no usage | The request box needs a project and the Ask flow (U16); no Ch.20 route lists runs or review items across projects, project members or usage; added with the units that build those views or the routes (U16, U17, U21). U16 added the request box; U17 the per-project review queue (Knowledge → Findings). A cross-project review list still has no route |
 | D74 | U16 | The composer's form is generated in the browser from the agent's JSON Schema by a small renderer (`lib/schema-form`) instead of a schema-form library | The agents' schemas use a small subset (strings, numbers, booleans, enums, `$ref`, nullable `anyOf`, arrays of strings or objects); a renderer of ~300 lines keeps the fields accessible and the document picker native. Unknown shapes fall back to a JSON box; the Core validates again |
 | D75 | U16 | Added `GET /api/v1/executions/{id}/timeline` (stored events and spend) | Ch.21.2 #10 shows a timeline and cost, but Ch.20 has only the SSE stream, which takes a stream slot and replays only to the first terminal event; spend has no route at all |
 | D76 | U16 | `GET /projects/{id}/executions` takes an optional `conversationId` | The workspace thread shows each conversation's runs, including those without a reply yet |
 | D77 | U16 | The document list includes `warningCount` | Ch.21.2 #8 shows warnings in the library; the count avoids one status call per row, the text stays on the status route |
 | D78 | U16 | The runtime emits `execution.tool` for each tool call; the Core keeps `tool` and `outcome` only | Ch.20.12 lists the event ("name and outcome only") but nothing sent it; the Core enforces the limit so no argument can reach the browser |
 | D79 | U16 | The Core writes the bucket's CORS rule (`S3_CORS_ORIGINS`) when it creates the bucket | Browser uploads to presigned URLs need CORS; SeaweedFS without a rule allows any origin. Production, where the bucket is provisioned (`S3_CREATE_BUCKET=false`), sets the same rule in infrastructure |
+| D80 | U17 | Added `POST /projects/{id}/sources/{sourceId}/merge` (CONFIRM/DISMISS); a confirmed duplicate is kept, marked merged and excluded rather than deleted | Ch.24.5 says the user confirms a merge but Ch.20 has no route. Keeping the row keeps the evidence and audit trail that point at it |
+| D81 | U17 | Added `GET /projects/{id}/chunks/{chunkId}` (passage with page, section, document, version) | The evidence drawer (Ch.24.6) must show the quote in its passage, and results cite chunk ids that Ch.20 has no route to read |
+| D82 | U17 | Export is Markdown, built in the browser from the run output | Ch.21.2 #11 asks for export without a format or route; Markdown keeps the citations readable and needs no server rendering. Other formats can follow from it |
+| D83 | U17 | Agent and note Markdown is rendered by a small in-house renderer that only builds React elements (no HTML, no images) | Ch.21.8 forbids remote images and needs every link's domain shown; a renderer without an HTML path cannot inject markup and needs no sanitiser dependency |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -1281,7 +1353,12 @@ scripts/run-web.sh                                   # http://localhost:3000
 | A89 | U16 | Starting from the composer posts the person's words as a message first, then starts the run. If the start is refused, the message stays in the conversation (it is what the person asked) and a retry does not post it again. |
 | A90 | U16 | The document library polls every 3 s while a document is processing (A53 stands): there is no per-project event stream in Ch.20, and polling stops when every document has settled. |
 | A91 | U16 | Selecting a recommendation opens a new conversation titled after the request; the recommendation id travels to the run start (Ch.20.7 `recommendationId`), which records the selection. Nothing starts on selection. |
-| A92 | U16 | The workspace's "Sources" and "Evidence drawer" (Ch.21.4 ContextPanel) and the in-page PDF viewer come with the result viewer in U17; U16 shows the result summary and the claim count. |
+| A92 | U16 | The workspace's "Sources" and "Evidence drawer" (Ch.21.4 ContextPanel) and the in-page PDF viewer come with the result viewer in U17; U16 shows the result summary and the claim count. U17: the run details link to the result viewer, which has the drawer; sources are in Knowledge; PDFs open in the browser's viewer at the page (A95). |
+| A93 | U17 | A claim in a result is matched to its finding by statement within the run (findings are created from claims one to one); a claim without a matching finding shows no review link. |
+| A94 | U17 | The source a citation came from is the evidence row's `sourceId` when the claim has a checked finding; a passage opened from search shows the document only. |
+| A95 | U17 | "Open the PDF at page N" opens the short-lived download URL with `#page=N` in a new tab (the browser's PDF viewer) instead of an in-page viewer; the highlight is in the drawer's passage text. |
+| A96 | U17 | A follow-up opens a new conversation titled "Follow-up: <capability>" with the target agent; a retry after a failed accept reuses that conversation and Idempotency-Key. |
+| A97 | U17 | The e2e suite registers more than the 10-per-hour IP limit allows; on the local stack the counters are cleared before the suite and before the knowledge journeys (`e2e/limits.ts`). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -1296,7 +1373,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | Done in U12 (D54, D50) |
 | Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | Claims: decided in U11 (D40); Discovery: done in U12 |
 | A handoff whose capability no enabled agent offers cannot be accepted with the Ch.20.8 body | Decided in U14 (D64) |
-| A merge proposal (`duplicate_of_id`) has no route to confirm or dismiss it (Ch.24.5 "the user confirms") | U17 (sources live in the Knowledge screen, Ch.21.2 #9) |
+| A merge proposal (`duplicate_of_id`) has no route to confirm or dismiss it (Ch.24.5 "the user confirms") | Done in U17 (D80) |
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | Decided in U08 (D26) |

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildInput, documentIds, fieldsOf, initialValues, mainField, type JsonSchema } from "./model";
+import { buildInput, documentIds, fieldsOf, initialValues, mainField, valuesFromInput, type JsonSchema } from "./model";
 
 /** The real input schemas the agents publish (contracts/agents/<id>/1/input.schema.json). */
 const schema = (agent: string): JsonSchema =>
@@ -76,5 +76,18 @@ describe("schema form model", () => {
     expect(buildInput(stats, { ...base, summary_statistics: "{bad" }).errors.summary_statistics)
       .toBe("This is not valid JSON.");
     expect(buildInput(stats, { ...base, summary_statistics: '{"n": 40}' }).input.summary_statistics).toEqual({ n: 40 });
+  });
+});
+
+describe("values from an existing input", () => {
+  it("loads a proposed input into the form and builds the same input back", () => {
+    const fields = fieldsOf(schema("research-discovery"));
+    const proposed = { query: "rice blast field images", from_year: 2020, open_access_only: true,
+                       include_criteria: ["field trials", "deep learning"] };
+    const values = valuesFromInput(fields, proposed);
+    expect(values.query).toBe("rice blast field images");
+    expect(values.from_year).toBe("2020");
+    expect(values.include_criteria).toBe("field trials\ndeep learning");
+    expect(buildInput(fields, values).input).toEqual({ ...proposed, max_results: 25 });
   });
 });

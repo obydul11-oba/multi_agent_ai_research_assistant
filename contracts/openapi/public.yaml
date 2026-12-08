@@ -500,6 +500,31 @@ paths:
           description: OK
       tags:
       - project-controller
+  /api/v1/projects/{projectId}/chunks/{chunkId}:
+    get:
+      operationId: chunk_get
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: chunkId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PassageView"
+          description: OK
+      tags:
+      - chunk-controller
   /api/v1/projects/{projectId}/conversations:
     get:
       operationId: conversation_list
@@ -1438,6 +1463,37 @@ paths:
           description: OK
       tags:
       - source-controller
+  /api/v1/projects/{projectId}/sources/{sourceId}/merge:
+    post:
+      operationId: source_merge
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: sourceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MergeDecision"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceView"
+          description: OK
+      tags:
+      - source-controller
   /api/v1/projects/{projectId}/unarchive:
     post:
       operationId: project_unarchive
@@ -2136,6 +2192,13 @@ components:
         preferences:
           type: object
           additionalProperties: {}
+    MergeDecision:
+      type: object
+      properties:
+        decision:
+          type: string
+      required:
+      - decision
     MessageResponse:
       type: object
       properties:
@@ -2280,6 +2343,34 @@ components:
             $ref: "#/components/schemas/SourceView"
         nextCursor:
           type: string
+    PassageView:
+      type: object
+      properties:
+        chunkId:
+          type: string
+          format: uuid
+        chunkType:
+          type: string
+        current:
+          type: boolean
+        documentId:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        pageEnd:
+          type: integer
+          format: int32
+        pageStart:
+          type: integer
+          format: int32
+        section:
+          type: string
+        text:
+          type: string
+        versionNo:
+          type: integer
+          format: int32
     PostMessageRequest:
       type: object
       properties:
@@ -2590,6 +2681,8 @@ components:
           type: string
           format: uuid
         inclusion:
+          type: string
+        mergeStatus:
           type: string
         origin:
           type: string

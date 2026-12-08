@@ -81,11 +81,12 @@ final class KnowledgeDtos {
 
     record SourceView(UUID sourceId, String sourceType, String title, List<String> authors, Integer year,
                       String venue, String doi, String url, String verificationStatus, String inclusion,
-                      UUID duplicateOfId, String origin, String abstractText, String relevanceReason,
-                      String accessStatus, Instant createdAt) {
+                      UUID duplicateOfId, String mergeStatus, String origin, String abstractText,
+                      String relevanceReason, String accessStatus, Instant createdAt) {
         static SourceView of(Source s) {
             return new SourceView(s.id(), s.sourceType(), s.title(), s.authors(), s.year(), s.venue(), s.doi(),
-                    s.url(), s.verificationStatus(), s.inclusion(), s.duplicateOfId(), meta(s, "origin"),
+                    s.url(), s.verificationStatus(), s.inclusion(), s.duplicateOfId(), s.mergeStatus(),
+                    meta(s, "origin"),
                     meta(s, "abstract"), meta(s, "relevanceReason"), meta(s, "accessStatus"), s.createdAt());
         }
 
@@ -95,6 +96,9 @@ final class KnowledgeDtos {
     }
 
     record SourcePatch(@NotNull String inclusion) {}
+
+    /** CONFIRM or DISMISS a merge proposal. */
+    record MergeDecision(@NotNull String decision) {}
 
     // ---- search -------------------------------------------------------------------------------------------------
 

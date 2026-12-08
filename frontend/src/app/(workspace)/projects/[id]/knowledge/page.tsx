@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { Planned } from "@/components/shell/Planned";
+import { Suspense } from "react";
+import { Loading } from "@/components/ui/Status";
+import { KnowledgePage } from "@/features/knowledge/KnowledgePage";
 
 export const metadata: Metadata = { title: "Knowledge" };
 
 export default function Page() {
-  return <Planned title="Knowledge" purpose="Search the project, review findings, sources, notes and handoffs." />;
+  return (
+    <Suspense fallback={<Loading />}>
+      <KnowledgePage />
+    </Suspense>
+  );
 }

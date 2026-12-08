@@ -60,6 +60,24 @@ public class SourceRepository {
                 .param("p", projectId).param("s", sourceId).param("i", inclusion).update() == 1;
     }
 
+    /** Confirms an open merge proposal: the duplicate stays linked and is excluded from what agents read. */
+    public boolean confirmMerge(UUID projectId, UUID sourceId) {
+        return jdbc.sql("""
+                UPDATE project_sources SET metadata = metadata || jsonb_build_object('merge', :m), inclusion = 'EXCLUDED'
+                WHERE project_id = :p AND id = :s AND duplicate_of_id IS NOT NULL
+                  AND coalesce(metadata->>'merge', '') <> :m
+                """).param("p", projectId).param("s", sourceId).param("m", Source.MERGE_CONFIRMED).update() == 1;
+    }
+
+    /** Dismisses an open merge proposal: the source stands on its own. */
+    public boolean dismissMerge(UUID projectId, UUID sourceId) {
+        return jdbc.sql("""
+                UPDATE project_sources SET duplicate_of_id = NULL, metadata = metadata - 'merge'
+                WHERE project_id = :p AND id = :s AND duplicate_of_id IS NOT NULL
+                  AND coalesce(metadata->>'merge', '') <> :m
+                """).param("p", projectId).param("s", sourceId).param("m", Source.MERGE_CONFIRMED).update() == 1;
+    }
+
     private Source source(ResultSet rs, int i) throws SQLException {
         return new Source(rs.getObject("id", UUID.class), rs.getString("source_type"), rs.getString("title"),
                 FindingRepository.authors(json, rs.getString("authors")), (Integer) rs.getObject("publication_year"),

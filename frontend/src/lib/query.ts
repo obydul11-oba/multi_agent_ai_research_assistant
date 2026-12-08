@@ -21,6 +21,14 @@ export const keys = {
     ["project", projectId, "documents", documentId, "status"] as const,
   recommendation: (projectId: string, requestId: string) =>
     ["project", projectId, "recommendations", requestId] as const,
+  findings: (projectId: string, filters: Record<string, string | undefined> = {}) =>
+    ["project", projectId, "findings", filters] as const,
+  finding: (projectId: string, findingId: string) => ["project", projectId, "finding", findingId] as const,
+  sources: (projectId: string, filters: Record<string, string | undefined> = {}) =>
+    ["project", projectId, "sources", filters] as const,
+  notes: (projectId: string) => ["project", projectId, "notes"] as const,
+  handoffs: (projectId: string, status?: string) => ["project", projectId, "handoffs", status ?? "ALL"] as const,
+  passage: (projectId: string, chunkId: string) => ["project", projectId, "passage", chunkId] as const,
 };
 
 export function makeQueryClient(): QueryClient {

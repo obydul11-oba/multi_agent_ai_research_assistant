@@ -10,6 +10,10 @@ public final class KnowledgeErrorCodes {
     public static final String NOT_REVIEWABLE = "NOT_REVIEWABLE";
     /** Bulk approval only takes SUPPORTED findings whose evidence all has verdict SUPPORTS. */
     public static final String BULK_NOT_ALLOWED = "BULK_NOT_ALLOWED";
+    /** The source is not an open merge proposal (no {@code duplicate_of_id}, or already merged). */
+    public static final String NOT_A_MERGE_PROPOSAL = "NOT_A_MERGE_PROPOSAL";
+    /** Dismissing the proposal would leave two sources with the same DOI. */
+    public static final String DUPLICATE_DOI = "DUPLICATE_DOI";
 
     private KnowledgeErrorCodes() {}
 }

@@ -7,6 +7,7 @@ import ai.researchworkspace.common.domain.AuditEvent.Outcome;
 import ai.researchworkspace.common.domain.Cursor;
 import ai.researchworkspace.common.domain.Page;
 import ai.researchworkspace.common.service.AuditService;
+import ai.researchworkspace.knowledge.domain.KnowledgeErrorCodes;
 import ai.researchworkspace.knowledge.domain.Source;
 import ai.researchworkspace.knowledge.repository.SourceRepository;
 import ai.researchworkspace.project.domain.ProjectRole;
@@ -14,6 +15,7 @@ import ai.researchworkspace.project.service.ProjectAccess;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -69,6 +71,38 @@ public class SourceService {
                     sourceId.toString(), Outcome.ALLOWED, Map.of("from", before.inclusion(), "to", inclusion),
                     null));
         }
+        return sources.find(projectId, sourceId).orElseThrow(SourceService::notFound);
+    }
+
+    /**
+     * The user's decision on a merge proposal (Ch.24.5 "user confirms"): CONFIRM keeps the link and excludes the
+     * duplicate; DISMISS removes the link. Only an open proposal can be decided.
+     */
+    @Transactional
+    public Source decideMerge(UUID userId, UUID projectId, UUID sourceId, String decision) {
+        access.requireActive(userId, projectId, ProjectRole.EDITOR);
+        if (!"CONFIRM".equals(decision) && !"DISMISS".equals(decision)) {
+            throw ApiException.badRequest("decision must be CONFIRM or DISMISS");
+        }
+        Source before = sources.find(projectId, sourceId).orElseThrow(SourceService::notFound);
+        if (!"PROPOSED".equals(before.mergeStatus())) {
+            throw ApiException.conflict(KnowledgeErrorCodes.NOT_A_MERGE_PROPOSAL,
+                    "This source is not an open merge proposal");
+        }
+        try {
+            boolean done = "CONFIRM".equals(decision)
+                    ? sources.confirmMerge(projectId, sourceId) : sources.dismissMerge(projectId, sourceId);
+            if (!done) {
+                throw ApiException.conflict(KnowledgeErrorCodes.NOT_A_MERGE_PROPOSAL,
+                        "This source is not an open merge proposal");
+            }
+        } catch (DuplicateKeyException e) {
+            throw ApiException.conflict(KnowledgeErrorCodes.DUPLICATE_DOI,
+                    "Another source in the project has the same DOI; confirm the merge instead");
+        }
+        audit.record(new AuditEvent(ActorType.USER, userId.toString(), projectId, "source.merge." + decision
+                .toLowerCase(), "source", sourceId.toString(), Outcome.ALLOWED,
+                Map.of("duplicateOf", before.duplicateOfId().toString()), null));
         return sources.find(projectId, sourceId).orElseThrow(SourceService::notFound);
     }
 

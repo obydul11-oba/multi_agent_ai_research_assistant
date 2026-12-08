@@ -52,16 +52,20 @@ export function useDeleteDocument(projectId: string) {
   });
 }
 
-/** Opens the PDF through a short-lived link (Ch.20.10). The tab is opened first, so pop-up blockers allow it. */
-export async function openDocument(projectId: string, documentId: string): Promise<void> {
+/**
+ * Opens the PDF through a short-lived link (Ch.20.10), at `page` when given (Ch.24.6; browsers' PDF viewers honour
+ * `#page=`). The tab is opened first, so pop-up blockers allow it.
+ */
+export async function openDocument(projectId: string, documentId: string, page?: number,
+                                   versionNo?: number): Promise<void> {
   const tab = window.open("", "_blank");
   try {
     const { url } = await call(api.GET("/api/v1/projects/{projectId}/documents/{documentId}/content", {
-      params: { path: { projectId, documentId } },
+      params: { path: { projectId, documentId }, query: { version: versionNo } },
     }));
     if (tab && url) {
       tab.opener = null;
-      tab.location.href = url;
+      tab.location.href = page ? `${url}#page=${page}` : url;
     }
   } catch (e) {
     tab?.close();

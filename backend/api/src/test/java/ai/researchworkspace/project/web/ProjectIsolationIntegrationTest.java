@@ -94,6 +94,9 @@ class ProjectIsolationIntegrationTest {
                     "{\"items\":[{\"findingId\":\"{findingId}\",\"version\":0}]}"),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/sources", null),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/sources/{sourceId}", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/sources/{sourceId}/merge",
+                    "{\"decision\":\"CONFIRM\"}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/chunks/{chunkId}", null),
             new Route(HttpMethod.PATCH, "/api/v1/projects/{projectId}/sources/{sourceId}",
                     "{\"inclusion\":\"EXCLUDED\"}"),
             new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/knowledge/search",
@@ -127,6 +130,7 @@ class ProjectIsolationIntegrationTest {
     String findingId;
     String sourceId;
     String handoffId;
+    String chunkId;
     @Autowired ai.researchworkspace.agent.service.AgentCatalogService catalog;
 
     @BeforeEach
@@ -143,6 +147,8 @@ class ProjectIsolationIntegrationTest {
         UUID doc = ai.researchworkspace.testsupport.TestAgents.document(jdbc, UUID.fromString(projectId), owner.id(),
                 "READY");
         documentId = doc.toString();
+        chunkId = ai.researchworkspace.testsupport.TestAgents.chunk(jdbc, UUID.fromString(projectId), doc, 1,
+                "canary-7f3a passage").toString();
         MvcResult conv = mvc.perform(owner.apply(post("/api/v1/projects/" + projectId + "/conversations"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"agentId\":\"test-review\",\"title\":\"Secret thread\"}"))
                 .andExpect(status().isCreated()).andReturn();
@@ -198,7 +204,8 @@ class ProjectIsolationIntegrationTest {
                 .replace("{conversationId}", conversationId).replace("{executionId}", executionId)
                 .replace("{requestId}", requestId).replace("{recommendationId}", recommendationId)
                 .replace("{documentId}", documentId).replace("{findingId}", findingId)
-                .replace("{sourceId}", sourceId).replace("{handoffId}", handoffId);
+                .replace("{sourceId}", sourceId).replace("{handoffId}", handoffId)
+                .replace("{chunkId}", chunkId);
     }
 
     void cancelSetUpExecution() throws Exception {

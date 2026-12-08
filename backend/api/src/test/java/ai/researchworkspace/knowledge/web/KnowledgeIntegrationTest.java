@@ -310,6 +310,61 @@ class KnowledgeIntegrationTest {
         mvc.perform(owner.apply(get(path + "/" + UUID.randomUUID()))).andExpect(status().isNotFound());
     }
 
+    UUID source(String title, String doi, UUID duplicateOf) {
+        return jdbc.sql("""
+                INSERT INTO project_sources (project_id, source_type, title, doi, title_fingerprint, duplicate_of_id)
+                VALUES (:p, 'PAPER', :t, :doi, lower(:t), :dup) RETURNING id
+                """).param("p", projectId).param("t", title).param("doi", doi).param("dup", duplicateOf)
+                .query(UUID.class).single();
+    }
+
+    @Test
+    void mergeProposalsAreConfirmedOrDismissedByTheUser() throws Exception {
+        String path = "/api/v1/projects/" + projectId + "/sources";
+        UUID published = source("Deep rice models", "10.1000/journal.7", null);
+        UUID preprint = source("Deep rice models (preprint)", null, published);
+        UUID other = source("Deep rice models v2", null, published);
+        mvc.perform(owner.apply(get(path + "/" + preprint))).andExpect(jsonPath("$.mergeStatus").value("PROPOSED"))
+                .andExpect(jsonPath("$.duplicateOfId").value(published.toString()));
+        mvc.perform(owner.apply(get(path + "/" + published))).andExpect(jsonPath("$.mergeStatus").doesNotExist());
+
+        String merge = "{\"decision\":\"%s\"}";
+        mvc.perform(owner.apply(post(path + "/" + preprint + "/merge")).contentType(MediaType.APPLICATION_JSON)
+                        .content(merge.formatted("CONFIRM")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mergeStatus").value("MERGED"))
+                .andExpect(jsonPath("$.inclusion").value("EXCLUDED"));
+        mvc.perform(owner.apply(post(path + "/" + preprint + "/merge")).contentType(MediaType.APPLICATION_JSON)
+                        .content(merge.formatted("DISMISS")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("NOT_A_MERGE_PROPOSAL"));
+        mvc.perform(owner.apply(post(path + "/" + other + "/merge")).contentType(MediaType.APPLICATION_JSON)
+                        .content(merge.formatted("DISMISS")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.duplicateOfId").doesNotExist())
+                .andExpect(jsonPath("$.mergeStatus").doesNotExist());
+        mvc.perform(owner.apply(post(path + "/" + published + "/merge")).contentType(MediaType.APPLICATION_JSON)
+                        .content(merge.formatted("CONFIRM")))
+                .andExpect(status().isConflict());
+        mvc.perform(owner.apply(post(path + "/" + published + "/merge")).contentType(MediaType.APPLICATION_JSON)
+                        .content(merge.formatted("MAYBE")))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.sql("SELECT count(*) FROM audit_log WHERE action LIKE 'source.merge.%' AND project_id = :p")
+                .param("p", projectId).query(Integer.class).single()).isEqualTo(2);
+    }
+
+    @Test
+    void aCitedPassageIsReadableWithItsPageSectionAndDocument() throws Exception {
+        mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/chunks/" + chunk)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.text").value(TEXT))
+                .andExpect(jsonPath("$.documentId").value(doc.toString()))
+                .andExpect(jsonPath("$.pageStart").value(3))
+                .andExpect(jsonPath("$.current").value(true));
+        mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/chunks/" + UUID.randomUUID())))
+                .andExpect(status().isNotFound());
+        SignedIn stranger = TestUsers.signUp(mvc, "chunk-stranger");
+        mvc.perform(stranger.apply(get("/api/v1/projects/" + projectId + "/chunks/" + chunk)))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void searchAcrossPassagesFindingsAndNotesFallsBackToLexicalAndSaysSo() throws Exception {
         completeRun();
