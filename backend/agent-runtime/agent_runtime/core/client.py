@@ -41,6 +41,27 @@ class Heartbeat:
     cancel_requested: bool
 
 
+@dataclass(frozen=True)
+class IngestionClaim:
+    """Ch.19.4 "Claim ingestion; receive presigned URLs"; how far an earlier attempt got is in ``stage`` and
+    ``stored_chunks`` (chunks 0..n-1 embedded with ``stored_model``)."""
+    job_id: str
+    attempt_no: int
+    project_id: str
+    document_id: str
+    version_id: str
+    version_no: int
+    filename: str
+    sha256: str
+    size_bytes: int
+    stage: str
+    source_url: str
+    extraction_put_url: str
+    extraction_get_url: str | None
+    stored_chunks: int
+    stored_model: str | None
+
+
 class CoreClient:
     def __init__(self, base_url: str, private_key_pem: str, http: httpx.AsyncClient | None = None,
                  timeout_s: float = 10.0, sleep=asyncio.sleep):
@@ -78,14 +99,65 @@ class CoreClient:
         if items:
             await self._attempt(spec, grant, "usage", {"items": items})
 
-    async def search_knowledge(self, spec: ExecutionSpec, grant: str, queries: list[str],
-                               limit: int = 20) -> list[Passage]:
+    async def search_knowledge(self, spec: ExecutionSpec, grant: str, queries: list[str], limit: int = 20,
+                               embeddings: list[list[float]] | None = None,
+                               embedding_model: str | None = None) -> list[Passage]:
+        """Authorised retrieval; with query vectors the Core fuses vector and full-text ranks (Ch.15.9)."""
+        body: dict[str, Any] = {"queries": queries[:5], "limit": limit}
+        if embeddings is not None:
+            body |= {"embeddings": embeddings[:5], "embeddingModel": embedding_model}
         r = await self._send("POST", f"/internal/v1/executions/{spec.execution_id}/knowledge/search",
-                             json={"queries": queries[:5], "limit": limit}, grant=grant)
+                             json=body, grant=grant)
         if r.status_code == 409:
             raise Superseded("attempt is no longer running")
         self._check(r)
         return [Passage.model_validate(p) for p in r.json()["passages"]]
+
+    # ---- ingestion (Ch.19.4) ----------------------------------------------------------------------------------
+
+    async def claim_ingestion(self, job_id: str, worker_id: str) -> IngestionClaim | None:
+        """None on 409/404: the job finished, was cancelled or is held by another worker (acknowledge and drop)."""
+        r = await self._send("POST", f"/internal/v1/ingestion-jobs/{job_id}/claim", json={"workerId": worker_id})
+        if r.status_code in (404, 409):
+            return None
+        self._check(r)
+        b = r.json()
+        return IngestionClaim(job_id=b["ingestionJobId"], attempt_no=b["attemptNo"], project_id=b["projectId"],
+                              document_id=b["documentId"], version_id=b["documentVersionId"],
+                              version_no=b["versionNo"], filename=b["filename"], sha256=b["sha256"],
+                              size_bytes=b["sizeBytes"], stage=b["stage"], source_url=b["sourceUrl"],
+                              extraction_put_url=b["extraction"]["putUrl"],
+                              extraction_get_url=b["extraction"].get("getUrl"),
+                              stored_chunks=b["storedChunks"], stored_model=b.get("storedEmbeddingModel"))
+
+    async def ingestion_progress(self, claim: IngestionClaim, stage: str | None, extracted: bool = False) -> None:
+        await self._ingestion(claim, "POST", "progress", {"stage": stage, "extracted": extracted})
+
+    async def put_chunks(self, claim: IngestionClaim, model: str, chunks: list[dict]) -> None:
+        await self._ingestion(claim, "PUT", "chunks", {"embeddingModel": model, "chunks": chunks})
+
+    async def complete_ingestion(self, claim: IngestionClaim, body: dict, window_s: float = 600.0) -> dict:
+        """Final report, retried like a run result (Ch.19.7). Raises Superseded on 409."""
+        deadline = time.monotonic() + window_s
+        delay = 1.0
+        while True:
+            try:
+                return (await self._ingestion(claim, "POST", "complete", body)).json()
+            except CoreUnavailable:
+                if time.monotonic() + delay > deadline:
+                    raise
+                await self._sleep(delay * (0.8 + 0.4 * random.random()))
+                delay = min(delay * 2, 60.0)
+
+    async def _ingestion(self, claim: IngestionClaim, method: str, what: str, body: dict) -> httpx.Response:
+        r = await self._send(method, f"/internal/v1/ingestion-jobs/{claim.job_id}/{what}",
+                             json={**body, "attemptNo": claim.attempt_no})
+        if r.status_code == 409:
+            raise Superseded(f"{what}: ingestion attempt {claim.attempt_no} is no longer current")
+        self._check(r)
+        return r
+
+    # ---- results ----------------------------------------------------------------------------------------------
 
     async def deliver_result(self, spec: ExecutionSpec, grant: str, body: dict, window_s: float = 600.0) -> str:
         """POST .../result, retried with backoff on network errors and 5xx for up to ``window_s`` (Ch.19.7).

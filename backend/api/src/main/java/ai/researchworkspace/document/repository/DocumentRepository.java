@@ -200,12 +200,44 @@ public class DocumentRepository {
                 .query(DocumentRepository::document).list();
     }
 
-    /** Every object key of the document: verified versions and uploads, completed or not. */
+    /**
+     * Every object key of the document: verified versions, their saved extractions (also the conventional key, in
+     * case a worker saved one and died before reporting it) and uploads, completed or not.
+     */
     public List<String> objectKeys(UUID documentId) {
         return jdbc.sql("""
                 SELECT object_key FROM document_versions WHERE document_id = :d
+                UNION SELECT extracted_text_key FROM document_versions WHERE document_id = :d
+                                                                         AND extracted_text_key IS NOT NULL
+                UNION SELECT regexp_replace(object_key, '\\.pdf$', '.extract.json') FROM document_versions
+                      WHERE document_id = :d
                 UNION SELECT object_key FROM document_uploads WHERE document_id = :d
                 """).param("d", documentId).query(String.class).list();
+    }
+
+    // ---- ingestion results ----------------------------------------------------------------------------------------
+
+    public void setExtractedTextKey(UUID versionId, String key) {
+        jdbc.sql("UPDATE document_versions SET extracted_text_key = :k WHERE id = :v")
+                .param("k", key).param("v", versionId).update();
+    }
+
+    /** Page count, quality report, extracted metadata and pipeline version of a processed version (Ch.22.1). */
+    public void recordProcessing(UUID versionId, Integer pageCount, Map<String, Object> qualityReport,
+                                 Map<String, Object> metadata, String pipelineVersion) {
+        jdbc.sql("""
+                UPDATE document_versions SET page_count = :n, quality_report = cast(:q AS jsonb),
+                       extracted_metadata = cast(:m AS jsonb), pipeline_version = :pv
+                WHERE id = :v
+                """).param("v", versionId).param("n", pageCount)
+                .param("q", json.writeValueAsString(qualityReport == null ? Map.of() : qualityReport))
+                .param("m", json.writeValueAsString(metadata == null ? Map.of() : metadata))
+                .param("pv", pipelineVersion).update();
+    }
+
+    public void setCurrentVersion(UUID documentId, UUID versionId, DocumentStatus status) {
+        jdbc.sql("UPDATE documents SET current_version_id = :v, status = :s WHERE id = :d")
+                .param("v", versionId).param("s", status.name()).param("d", documentId).update();
     }
 
     // ---- versions -------------------------------------------------------------------------------------------------

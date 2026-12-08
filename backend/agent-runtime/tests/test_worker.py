@@ -326,3 +326,30 @@ def test_failure_body_never_retries_a_cancel(code):
     from agent_runtime.orchestrator.worker import failure
     body = failure(ErrorClass.POLICY, code, "x", status="CANCELLED")
     assert body["retryable"] is False and body["status"] == "CANCELLED"
+
+
+def test_queries_are_embedded_for_hybrid_search_and_fall_back_to_lexical():
+    from agent_runtime.embeddings.fake import MODEL, FakeEmbedder
+    from agent_runtime.orchestrator.worker import AttemptCore
+
+    class Recording:
+        def __init__(self):
+            self.calls = []
+
+        async def search_knowledge(self, spec, grant, queries, limit=20, embeddings=None, embedding_model=None):
+            self.calls.append((queries, embeddings, embedding_model))
+            return []
+
+    class Broken:
+        model = "bge"
+
+        async def embed(self, texts):
+            raise RuntimeError("model missing")
+
+    rec = Recording()
+    run(AttemptCore(rec, FakeQueue(), claim(), FakeEmbedder()).search_knowledge(spec(), ["rice blast", "yield"]))
+    queries, vectors, model = rec.calls[0]
+    assert model == MODEL and len(vectors) == 2 and len(vectors[0]) == 1024
+    run(AttemptCore(rec, FakeQueue(), claim(), Broken()).search_knowledge(spec(), ["rice"]))
+    run(AttemptCore(rec, FakeQueue(), claim()).search_knowledge(spec(), ["rice"]))
+    assert rec.calls[1] == (["rice"], None, None) and rec.calls[2] == (["rice"], None, None)

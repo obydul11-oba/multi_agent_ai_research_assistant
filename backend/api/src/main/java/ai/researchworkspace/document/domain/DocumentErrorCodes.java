@@ -15,5 +15,12 @@ public final class DocumentErrorCodes {
     /** Completion of a document that is being deleted or has no pending upload. */
     public static final String NOT_PENDING = "NOT_PENDING";
 
+    /** Ingestion callback from an attempt that no longer holds the job (lease lost, cancelled, finished). */
+    public static final String ATTEMPT_SUPERSEDED = "ATTEMPT_SUPERSEDED";
+    /** The ingestion job is not waiting to be claimed. */
+    public static final String JOB_NOT_CLAIMABLE = "JOB_NOT_CLAIMABLE";
+    /** Completion reports chunks the Core does not hold. */
+    public static final String CHUNKS_INCOMPLETE = "CHUNKS_INCOMPLETE";
+
     private DocumentErrorCodes() {}
 }

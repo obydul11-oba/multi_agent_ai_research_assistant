@@ -19,9 +19,17 @@ class DocumentScheduler {
     private static final Logger log = LoggerFactory.getLogger(DocumentScheduler.class);
 
     private final DocumentMaintenance maintenance;
+    private final IngestionService ingestion;
 
-    DocumentScheduler(DocumentMaintenance maintenance) {
+    DocumentScheduler(DocumentMaintenance maintenance, IngestionService ingestion) {
         this.maintenance = maintenance;
+        this.ingestion = ingestion;
+    }
+
+    /** Ch.19.7 "Worker dies": jobs whose lease ran out go back to the queue or fail after the last attempt. */
+    @Scheduled(fixedDelay = 15_000, initialDelay = 15_000)
+    void reap() {
+        run("ingestion reaper", ingestion::reapOnce);
     }
 
     @Scheduled(fixedDelay = 500, initialDelay = 2_000)

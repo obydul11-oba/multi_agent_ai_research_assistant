@@ -24,6 +24,8 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 *.egg-info/
+# Downloaded parser and embedding models (scripts/fetch-models.sh)
+backend/agent-runtime/models/
 
 # Node / Next.js
 node_modules/

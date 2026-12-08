@@ -1,4 +1,4 @@
-"""Runtime API (FastAPI): health, manifest listing, intent analysis (U08); embeddings (U10) are added later.
+"""Runtime API (FastAPI): health, manifest listing, intent analysis (U08); embeddings (U10).
 
 Internal only (Ch.7.2, Ch.19.4): the public proxy never routes here, and every non-health route needs a Core service
 token. Run with: ``uv run uvicorn agent_runtime.api.app:app --port 8000``.
@@ -10,10 +10,13 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from agent_runtime.api.auth import ServiceCaller
+from agent_runtime.embeddings.base import DIMENSIONS, Embedder
+from agent_runtime.embeddings.factory import create_embedder
 from agent_runtime.intent.analyzer import IntentAnalyzer, IntentError
 from agent_runtime.llm.factory import build_llm_gateway
 from agent_runtime.orchestrator.bootstrap import build_agent_registry
 from agent_runtime.registry.agent_registry import AgentRegistry
+from agent_runtime.schemas.embeddings import EmbeddingRequest
 from agent_runtime.schemas.intent import IntentRequest
 from agent_runtime.settings import Settings, get_settings
 
@@ -21,11 +24,12 @@ log = logging.getLogger("agent_runtime.api")
 
 
 def create_app(settings: Settings | None = None, registry: AgentRegistry | None = None,
-               analyzer: IntentAnalyzer | None = None) -> FastAPI:
+               analyzer: IntentAnalyzer | None = None, embedder: Embedder | None = None) -> FastAPI:
     app = FastAPI(title="agent-runtime", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings or get_settings()
     app.state.registry = registry if registry is not None else build_agent_registry()
     app.state.analyzer = analyzer or IntentAnalyzer(build_llm_gateway(app.state.settings))
+    app.state.embedder = embedder or create_embedder(app.state.settings)
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):  # never leak internals (mirrors the Core's problem format)
@@ -61,6 +65,19 @@ def create_app(settings: Settings | None = None, registry: AgentRegistry | None 
                 "type": "urn:rw:error:INTENT_UNAVAILABLE", "status": 503, "code": "INTENT_UNAVAILABLE",
                 "detail": "intent analysis did not complete; use the rules fallback"})
         return JSONResponse(content=result.model_dump(mode="json", by_alias=True))
+
+    @app.post("/internal/v1/embeddings")
+    async def embeddings(req: EmbeddingRequest, caller: ServiceCaller) -> JSONResponse:
+        """Vectors for up to 64 texts with the configured model (Ch.19.4); 1024 dimensions, L2-normalised."""
+        embedder = app.state.embedder
+        try:
+            vectors = await embedder.embed(req.texts)
+        except Exception as e:
+            log.warning("embedding failed: %s", type(e).__name__)
+            return JSONResponse(status_code=503, content={
+                "type": "urn:rw:error:EMBEDDING_UNAVAILABLE", "status": 503, "code": "EMBEDDING_UNAVAILABLE",
+                "detail": "the embedding model is not available"})
+        return JSONResponse(content={"model": embedder.model, "dimensions": DIMENSIONS, "vectors": vectors})
 
     return app
 

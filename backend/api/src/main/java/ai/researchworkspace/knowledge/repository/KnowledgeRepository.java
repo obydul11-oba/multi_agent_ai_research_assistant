@@ -35,7 +35,8 @@ public class KnowledgeRepository {
     /**
      * Hybrid search over the active chunks of usable, current document versions in one project (blueprint Ch.15.9):
      * lexical ranking, plus vector ranking when a query embedding is given, fused by reciprocal rank. Lexical matching
-     * is any-term (OR) so that a natural-language question still finds passages (deviation D24).
+     * is any-term (OR) so that a natural-language question still finds passages (deviation D24). Reference-list chunks
+     * are excluded by default (Ch.22.3).
      *
      * @param documentIds restrict to these documents, or null for the whole project
      * @param embedding   pgvector literal such as {@code [0.1,...]}, or null for lexical only
@@ -58,6 +59,7 @@ public class KnowledgeRepository {
                   JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = :p
                   JOIN documents d ON d.id = v.document_id AND d.project_id = :p AND d.current_version_id = v.id
                   WHERE c.project_id = :p AND c.active AND d.deleted_at IS NULL AND d.status IN ('READY','PARTIAL')
+                    AND c.chunk_type <> 'REFERENCE'
                   %s
                 ), terms AS (
                   SELECT (SELECT string_agg(quote_literal(l), ' | ')
@@ -133,5 +135,44 @@ public class KnowledgeRepository {
                 WHERE e.project_id = :p AND c.id = e.chunk_id AND c.project_id = :p
                   AND v.id = c.document_version_id AND v.project_id = :p AND v.document_id = :d
                 """).param("p", projectId).param("d", documentId).param("s", sourceId).update();
+    }
+
+    /** Findings citing chunks of the document's other versions become stale when a new version is current (Ch.22.4). */
+    public int markFindingsCitingOtherVersionsStale(UUID projectId, UUID documentId, UUID currentVersionId) {
+        return jdbc.sql("""
+                UPDATE research_findings f SET stale = true
+                WHERE f.project_id = :p AND NOT f.stale AND f.id IN (
+                  SELECT e.finding_id FROM finding_evidence e
+                  JOIN document_chunks c ON c.id = e.chunk_id AND c.project_id = :p
+                  JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = :p
+                  WHERE e.project_id = :p AND v.document_id = :d AND v.id <> :cur)
+                """).param("p", projectId).param("d", documentId).param("cur", currentVersionId).update();
+    }
+
+    /** Whether another source of the project already holds this DOI (unique per project, Ch.17.4). */
+    public boolean doiTaken(UUID projectId, UUID sourceId, String doi) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM project_sources WHERE project_id = :p AND id <> :s AND doi = :doi
+                                                              AND duplicate_of_id IS NULL)
+                """).param("p", projectId).param("s", sourceId).param("doi", doi).query(Boolean.class).single();
+    }
+
+    /**
+     * Writes extracted bibliographic fields onto an uploaded paper's source while it is still UNVERIFIED and was
+     * created from an upload; extraction never overrides a verified or user-edited source. Null fields are kept.
+     */
+    public int enrichUploadedPaper(UUID projectId, UUID sourceId, String title, String fingerprint, String authorsJson,
+                                   Integer year, String venue, String doi, String metadataJson) {
+        return jdbc.sql("""
+                UPDATE project_sources SET
+                  title = coalesce(:t, title), title_fingerprint = coalesce(:fp, title_fingerprint),
+                  authors = coalesce(cast(:a AS jsonb), authors), publication_year = coalesce(:y, publication_year),
+                  venue = coalesce(:venue, venue), doi = coalesce(cast(:doi AS citext), doi),
+                  metadata = metadata || cast(:m AS jsonb)
+                WHERE project_id = :p AND id = :s AND verification_status = 'UNVERIFIED'
+                  AND metadata ->> 'origin' = 'UPLOAD' AND NOT coalesce((metadata ->> 'userEdited')::boolean, false)
+                """).param("p", projectId).param("s", sourceId).param("t", title).param("fp", fingerprint)
+                .param("a", authorsJson).param("y", year).param("venue", venue).param("doi", doi)
+                .param("m", metadataJson).update();
     }
 }

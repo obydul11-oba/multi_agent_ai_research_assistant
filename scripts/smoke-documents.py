@@ -115,7 +115,9 @@ check("INGEST command relayed to rw:ingestion-commands", published
       and int(redis("XLEN", "rw:ingestion-commands").strip()) > before)
 
 s, st = user.call("GET", f"/api/v1/projects/{pid}/documents/{doc}/status")
-check("status PROCESSING at VALIDATE", s == 200 and st["status"] == "PROCESSING" and st["stage"] == "VALIDATE", str(st))
+# With an ingestion worker running (U10) the stub PDF is rejected within a second; without one it waits at VALIDATE.
+check("status PROCESSING at VALIDATE (or rejected by a running worker)", s == 200 and st["stage"] == "VALIDATE" and (
+      st["status"] == "PROCESSING" or (st["status"] == "FAILED" and st["errorCode"] == "FILE_REJECTED")), str(st))
 s, lst = user.call("GET", f"/api/v1/projects/{pid}/documents")
 check("listed", s == 200 and [i["documentId"] for i in lst["items"]] == [doc])
 s, c = user.call("GET", f"/api/v1/projects/{pid}/documents/{doc}/content")
@@ -128,7 +130,8 @@ s, b = user.call("DELETE", f"/api/v1/projects/{pid}/documents/{doc}")
 check("delete 202 DELETING", s == 202 and b["status"] == "DELETING" and b["affectedFindings"] == 0, str(b))
 s, _ = user.call("GET", f"/api/v1/projects/{pid}/documents/{doc}/status")
 check("deleted document is 404 at once", s == 404)
-check("ingestion job cancelled", psql(f"SELECT status FROM ingestion_jobs WHERE id = '{job}';") == "CANCELLED")
+check("ingestion job cancelled (or already finished)",
+      psql(f"SELECT status FROM ingestion_jobs WHERE id = '{job}';") in ("CANCELLED", "FAILED"))
 gone = False
 for _ in range(30):   # the purge runs every 10 s
     if psql(f"SELECT count(*) FROM documents WHERE id = '{doc}';") == "0":

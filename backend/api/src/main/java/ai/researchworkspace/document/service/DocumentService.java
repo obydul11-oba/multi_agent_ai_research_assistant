@@ -55,7 +55,7 @@ public class DocumentService {
 
     /** Processing status (Ch.20.10). {@code stage} and {@code jobStatus} are null before the first completion. */
     public record Status(UUID documentId, DocumentStatus status, Integer versionNo, String stage, String jobStatus,
-                         String errorCode, Integer pageCount, List<String> warnings) {}
+                         String errorCode, String errorMessage, Integer pageCount, List<String> warnings) {}
 
     public record Deletion(DocumentStatus status, int affectedFindings) {}
 
@@ -213,12 +213,13 @@ public class DocumentService {
         Document doc = documents.find(projectId, documentId).orElseThrow(DocumentService::notFound);
         DocumentVersion v = documents.latestVersion(projectId, documentId).orElse(null);
         if (v == null) {
-            return new Status(documentId, doc.status(), null, null, null, null, null, List.of());
+            return new Status(documentId, doc.status(), null, null, null, null, null, null, List.of());
         }
         IngestionJob job = jobs.latestFor(v.id()).orElse(null);
+        String errorCode = job == null ? null : job.errorCode();
         return new Status(documentId, doc.status(), v.versionNo(), job == null ? null : job.stage(),
-                job == null ? null : job.status(), job == null ? null : job.errorCode(), v.pageCount(),
-                warnings(v.qualityReport()));
+                job == null ? null : job.status(), errorCode, errorMessage(errorCode, job, v.qualityReport()),
+                v.pageCount(), warnings(v.qualityReport()));
     }
 
     /** A short-lived download URL for one version (default: the current one, else the newest verified one). */
@@ -308,6 +309,22 @@ public class DocumentService {
         } catch (RuntimeException e) {   // the sweeper and purge remove leftovers later
             log.warn("could not delete {} object(s) now: {}", keys.size(), e.toString());
         }
+    }
+
+    /**
+     * Ch.22.1 "reject with a readable reason": a rejected file shows the worker's reason; any other failure a fixed
+     * sentence, so internal error text never reaches the user. Null while the job is not FAILED.
+     */
+    private static String errorMessage(String errorCode, IngestionJob job, Map<String, Object> report) {
+        if (job == null || !"FAILED".equals(job.status())) {
+            return null;
+        }
+        if (DocumentErrorCodes.FILE_REJECTED.equals(errorCode) && report != null
+                && report.get("error") instanceof Map<?, ?> error && error.get("message") instanceof String m
+                && !m.isBlank()) {
+            return m;
+        }
+        return "The document could not be processed. Upload it again, or try another copy of the file.";
     }
 
     private static List<String> warnings(Map<String, Object> report) {

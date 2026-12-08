@@ -59,6 +59,11 @@ public final class UploadPolicy {
         return "projects/" + projectId + "/documents/" + documentId + "/v" + versionNo + ".pdf";
     }
 
+    /** Where the worker saves the raw extraction of a version, so a retry can skip parsing (Ch.22.1). */
+    public static String extractionKey(UUID projectId, UUID documentId, int versionNo) {
+        return "projects/" + projectId + "/documents/" + documentId + "/v" + versionNo + ".extract.json";
+    }
+
     /** Why the stored object cannot be accepted, or null when it matches the registration and looks like a PDF. */
     public static String rejection(PendingUpload expected, long size, String sha256, boolean pdfMagic) {
         if (size > DocumentLimits.MAX_FILE_BYTES) {

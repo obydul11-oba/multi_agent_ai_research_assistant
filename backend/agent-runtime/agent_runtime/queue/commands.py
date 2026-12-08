@@ -1,6 +1,7 @@
-"""The agent command stream (blueprint Ch.19.1-19.3, Ch.19.7). Data layer: Redis Streams only, no decisions.
+"""The command streams (blueprint Ch.19.1-19.3, Ch.19.7). Data layer: Redis Streams only, no decisions.
 
-Workers form one consumer group on ``rw:agent-commands``. A message is acknowledged only after the Core has
+Agent workers form one consumer group on ``rw:agent-commands`` (``RUN``), ingestion workers one on
+``rw:ingestion-commands`` (``INGEST``). A message is acknowledged only after the Core has
 accepted the outcome; entries left pending by a dead worker are taken over with XAUTOCLAIM; a message with an
 unknown schema version goes to a dead-letter stream.
 """
@@ -21,9 +22,13 @@ class Command:
     def execution_id(self) -> str | None:
         return self.fields.get("executionId")
 
-    def supported(self) -> bool:
-        return self.fields.get("schema") == SUPPORTED_SCHEMA and self.fields.get("type") == "RUN" \
-            and bool(self.execution_id)
+    @property
+    def ingestion_job_id(self) -> str | None:
+        return self.fields.get("ingestionJobId")
+
+    def supported(self, kind: str = "RUN") -> bool:
+        target = self.execution_id if kind == "RUN" else self.ingestion_job_id
+        return self.fields.get("schema") == SUPPORTED_SCHEMA and self.fields.get("type") == kind and bool(target)
 
 
 class CommandQueue:

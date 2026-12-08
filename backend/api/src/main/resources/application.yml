@@ -91,6 +91,12 @@ rw:
     upload-url-ttl: 600s
     content-url-ttl: 300s
     pending-retention: 24h
+  ingestion:
+    # Ch.22.1, Ch.19.7: a claim holds a job for lease, renewed by progress calls and chunk batches.
+    lease: 120s
+    max-attempts: 3
+    source-url-ttl: 15m
+    extract-url-ttl: 60m
   session:
     # The rw_session cookie is built in SecurityConfig (HttpOnly, SameSite=Lax). Browsers accept Secure cookies on
     # http://localhost; set false only for another plain-HTTP dev host.

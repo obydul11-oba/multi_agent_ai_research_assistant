@@ -105,3 +105,92 @@ def test_4xx_is_an_error_not_a_retry():
     spec = claimed().spec
     with pytest.raises(RuntimeError, match="400 VALIDATION"):
         run(client(lambda r: httpx.Response(400, json={"code": "VALIDATION"})).event(spec, "g", "x", {}))
+
+
+# ---- ingestion (Ch.19.4) ------------------------------------------------------------------------------------------
+
+CLAIM_BODY = {"ingestionJobId": "j1", "attemptNo": 2, "projectId": "p1", "documentId": "d1",
+              "documentVersionId": "v1", "versionNo": 1, "filename": "a.pdf", "sha256": "f" * 64, "sizeBytes": 10,
+              "stage": "EMBED", "sourceUrl": "http://s3/src", "extraction": {"putUrl": "http://s3/put",
+                                                                            "getUrl": "http://s3/get"},
+              "storedChunks": 5, "storedEmbeddingModel": "fake-hash-1024-v1"}
+
+
+def test_ingestion_claim_progress_chunks_and_completion_carry_the_attempt():
+    seen = []
+
+    def handler(r: httpx.Request):
+        seen.append((r.method, r.url.path, json.loads(r.content)))
+        if r.url.path.endswith("/claim"):
+            return httpx.Response(200, json=CLAIM_BODY)
+        if r.url.path.endswith("/complete"):
+            return httpx.Response(200, json={"jobStatus": "SUCCEEDED", "documentStatus": "READY"})
+        return httpx.Response(204)
+
+    async def flow():
+        c = client(handler)
+        claim = await c.claim_ingestion("j1", "w1")
+        await c.ingestion_progress(claim, "CLEAN", extracted=True)
+        await c.put_chunks(claim, "m", [{"ordinal": 0}])
+        return claim, await c.complete_ingestion(claim, {"outcome": "READY"})
+
+    claim, answer = run(flow())
+    assert (claim.attempt_no, claim.stored_chunks, claim.extraction_get_url) == (2, 5, "http://s3/get")
+    assert answer["documentStatus"] == "READY"
+    assert seen[0] == ("POST", "/internal/v1/ingestion-jobs/j1/claim", {"workerId": "w1"})
+    assert seen[1] == ("POST", "/internal/v1/ingestion-jobs/j1/progress",
+                       {"stage": "CLEAN", "extracted": True, "attemptNo": 2})
+    assert seen[2] == ("PUT", "/internal/v1/ingestion-jobs/j1/chunks",
+                       {"embeddingModel": "m", "chunks": [{"ordinal": 0}], "attemptNo": 2})
+    assert seen[3][2] == {"outcome": "READY", "attemptNo": 2}
+
+
+@pytest.mark.parametrize("code", [404, 409])
+def test_ingestion_claim_of_a_finished_job_returns_none(code):
+    assert run(client(lambda r: httpx.Response(code, json={"code": "X"})).claim_ingestion("j1", "w1")) is None
+
+
+def test_ingestion_callbacks_of_a_superseded_attempt_raise_and_completion_is_retried():
+    from agent_runtime.core.client import IngestionClaim
+    claim = IngestionClaim(job_id="j1", attempt_no=1, project_id="p", document_id="d", version_id="v", version_no=1,
+                           filename="a.pdf", sha256="f", size_bytes=1, stage="VALIDATE", source_url="u",
+                           extraction_put_url="u", extraction_get_url=None, stored_chunks=0, stored_model=None)
+    with pytest.raises(Superseded):
+        run(client(lambda r: httpx.Response(409, json={"code": "ATTEMPT_SUPERSEDED"})).put_chunks(claim, "m", []))
+    replies = iter([httpx.Response(503), httpx.Response(200, json={"jobStatus": "QUEUED"})])
+    sleeps = []
+    assert run(client(lambda r: next(replies), sleeps).complete_ingestion(claim, {}))["jobStatus"] == "QUEUED"
+    assert len(sleeps) == 1
+
+
+def test_search_sends_query_vectors_with_their_model():
+    seen = {}
+
+    def handler(r):
+        seen.update(json.loads(r.content))
+        return httpx.Response(200, json={"passages": []})
+
+    from agent_runtime.schemas.common import ExecutionSpec
+    run(client(handler).search_knowledge(ExecutionSpec.model_validate(SPEC), "g", ["q"], embeddings=[[0.0] * 1024],
+                                         embedding_model="m"))
+    assert seen["embeddingModel"] == "m" and len(seen["embeddings"][0]) == 1024
+
+
+def test_object_transfer_downloads_within_a_limit_and_uploads():
+    from agent_runtime.core.objects import ObjectTransfer, TransferError
+    stored = {}
+
+    def handler(r: httpx.Request):
+        if r.method == "PUT":
+            stored[r.url.path] = (r.content, r.headers["Content-Type"])
+            return httpx.Response(200)
+        return httpx.Response(200, content=b"x" * 100) if r.url.path == "/ok" else httpx.Response(403)
+
+    t = ObjectTransfer(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert run(t.download("http://s3/ok", 100)) == b"x" * 100
+    with pytest.raises(TransferError, match="larger"):
+        run(t.download("http://s3/ok", 99))
+    with pytest.raises(TransferError, match="403"):
+        run(t.download("http://s3/expired", 100))
+    run(t.upload("http://s3/put", b"{}", "application/json"))
+    assert stored["/put"] == (b"{}", "application/json")

@@ -85,11 +85,21 @@ public class ObjectStore implements AutoCloseable {
         }
     }
 
-    /** A URL that accepts one PUT of exactly {@code sizeBytes} bytes of {@code contentType} at {@code key}. */
-    public PresignedUrl presignPut(String key, String contentType, long sizeBytes, Duration ttl) {
+    /**
+     * A URL that accepts one PUT of {@code contentType} at {@code key}; of exactly {@code sizeBytes} bytes unless
+     * that is null (worker-written objects whose size is not known in advance).
+     */
+    public PresignedUrl presignPut(String key, String contentType, Long sizeBytes, Duration ttl) {
         var req = presigner.presignPutObject(p -> p.signatureDuration(ttl).putObjectRequest(o -> o
                 .bucket(props.bucket()).key(key).contentType(contentType).contentLength(sizeBytes)));
         return new PresignedUrl(req.url().toString(), "PUT", ttl.toSeconds());
+    }
+
+    /** A plain download URL for a worker (no response overrides). */
+    public PresignedUrl presignGet(String key, Duration ttl) {
+        var req = presigner.presignGetObject(p -> p.signatureDuration(ttl).getObjectRequest(o -> o
+                .bucket(props.bucket()).key(key)));
+        return new PresignedUrl(req.url().toString(), "GET", ttl.toSeconds());
     }
 
     /**

@@ -17,7 +17,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U07 | End-to-end worker | DONE |
 | U08 | Recommendation engine | DONE |
 | U09 | Documents and storage | DONE |
-| U10 | Ingestion pipeline | TODO |
+| U10 | Ingestion pipeline | DONE |
 | U11 | Knowledge Hub | TODO |
 | U12 | Research Discovery agent | TODO |
 | U13 | Literature Review agent | TODO |
@@ -576,6 +576,96 @@ scripts/smoke-documents.py                  # terminal 2
 
 **Next unit**: U10, ingestion pipeline (claim, extract, chunk, embed, callbacks, activation).
 
+## U10: Ingestion pipeline
+
+**Built** (blueprint Ch.15.3 steps 4-6, Ch.19.4 ingestion endpoints, Ch.19.7, Ch.22, Ch.23.2, Ch.25.1, Ch.27.1
+Workflow A)
+- Core, internal API under `/internal/v1/ingestion-jobs/{jobId}` (agent-runtime service token only):
+  - `POST /claim`: QUEUED, or RUNNING with an expired lease, becomes RUNNING with `attempt_count + 1` and a 120 s
+    lease. The answer carries the job, a presigned GET for the PDF (15 min), a presigned PUT and GET for the raw
+    extraction (60 min), and how far an earlier attempt got (`stage`, `storedChunks`, `storedEmbeddingModel`).
+    404/409 when the job is finished, cancelled or held.
+  - `POST /progress` (D35): renews the lease and records the stage; `extracted: true` stores `extracted_text_key`.
+  - `PUT /chunks`: batches of up to 100 chunks with their 1024-dimension vectors, validated (types, pages,
+    lengths, finite numbers) and upserted by ordinal, inactive until completion.
+  - `POST /complete`: READY or PARTIAL activates the version in one transaction: every chunk `0..n-1` must be
+    stored with the reported model (else 422 CHUNKS_INCOMPLETE), chunks past `n` are removed, page count, quality
+    report, metadata and pipeline version are recorded, the version becomes current, chunks of other versions go
+    inactive, findings citing other versions become stale (Ch.22.4) and the uploaded paper's source gets the
+    extracted title, authors, year, venue, DOI and abstract (still UNVERIFIED, never overwriting user edits, a DOI
+    already used in the project goes to `metadata.extractedDoi`). FAILED: a retryable failure before the third
+    attempt is requeued through the outbox after 30 s, 60 s; otherwise the job fails and a document without a
+    current version becomes FAILED.
+  - Every callback names its `attemptNo`; a superseded attempt or a deleted document gets 409 ATTEMPT_SUPERSEDED
+    (D36). The lease reaper (every 15 s) requeues or fails abandoned jobs (Ch.19.7 "Worker dies").
+  - Flyway V5: index on running leases. Retrieval excludes REFERENCE chunks (Ch.22.3).
+  - Document status adds `errorMessage` (D39): a rejected file shows the worker's reason, any other failure a fixed
+    sentence.
+- Runtime, ingestion worker (`agent_runtime.ingestion`, `scripts/run-ingestion-worker.sh`), consumer group
+  `ingestion-workers` on `rw:ingestion-commands`:
+  - VALIDATE: downloads through the presigned URL (50 MB cap), checks size and SHA-256 against the claim, `%PDF-`,
+    the malware scan (`MALWARE_SCANNER=none|clamav`, clamd INSTREAM, A47), encryption and the 500-page limit.
+    Failures are FILE_REJECTED with a readable reason and are not retried.
+  - EXTRACT: in a sandboxed child process (minimal environment without credentials, offline Hugging Face, dead
+    proxy, CPU and optional memory limits, killed on timeout; full network isolation is U21). Docling (layout,
+    reading order, tables as Markdown with captions; OCR off) when installed, else pypdf; if Docling fails, pypdf
+    takes over and the document is PARTIAL (Ch.22.2). The raw extraction is saved to storage, so a retry skips
+    parsing (D37).
+  - CLEAN: Unicode NFC, ligatures, invisible characters, line-break hyphens between lower-case letters, running
+    headers and footers dropped; numbers are never changed.
+  - CHUNK (Ch.22.3): section, then paragraph, then sentence; body chunks of 400-600 tokens with up to 60 tokens of
+    whole-sentence overlap inside a section; abstract as one chunk; each table one chunk with caption and header,
+    the header repeated when split; captions on their own; references as REFERENCE chunks. Page range, section path
+    and parser in each chunk's locator. Deterministic, so a retry resumes by ordinal.
+  - EMBED: title and section path are prefixed to the embedded text; batches of `EMBEDDING_BATCH`; an in-process
+    cache by content hash. `fake-hash-1024-v1` (feature hashing, no key) by default, BGE-M3 through
+    sentence-transformers with `EMBEDDING_PROVIDER=bge-m3` (D38). Chunks an earlier attempt stored with the same
+    model are skipped.
+  - Metadata: title (layout title, PDF info, first heading), authors (PDF info), DOI, year, abstract (A50).
+  - Pages with almost no text make the document PARTIAL with a warning (A48). A progress call every 30 s keeps the
+    lease; a 409 stops the attempt at once.
+- Runtime API: `POST /internal/v1/embeddings` (Core service token, up to 64 texts; model, dimensions, vectors; 503
+  EMBEDDING_UNAVAILABLE). Agent worker: queries are embedded and sent with `embeddingModel` to the Core's search,
+  which fuses vector and full-text ranks; it falls back to full-text if embedding fails.
+- Optional extras: `uv sync --extra docling --extra bge` (CPU torch and torchvision from the PyTorch CPU index).
+  `scripts/fetch-models.sh [--bge]` downloads the Docling layout and table models into
+  `backend/agent-runtime/models/` (git-ignored, ~0.9 GB) for the offline sandbox.
+- `scripts/smoke-ingestion.py`; `smoke-documents.py` now accepts a running worker rejecting its stub PDF.
+
+**Tests**: Java 190 (was 181): `IngestionIntegrationTest` (9, against SeaweedFS: claim with presigned URLs and
+activation with stale evidence; PARTIAL with warnings; transient failures retried with delayed outbox commands then
+FAILED with a generic message; rejected file with its reason; lease reaped and resumed by the next attempt; incomplete
+chunks refused; a new version makes evidence of the old one stale and only the new text searchable; deleting stops
+the worker with 409; validation and service-token checks). Python 150 (was 104): cleaning, chunking (sizes, overlap,
+sections, abstract, tables split with repeated header, references, determinism), metadata, pipeline outcomes, pypdf
+parsing of generated PDFs (headings, footers, info, encrypted and owner-only PDFs), sandbox (environment, broken
+file, timeout), Docling in the offline sandbox (skipped without models), clamd scanner against a fake daemon, fake
+embedder, cache, embeddings endpoint, the ingestion worker against a fake Core and storage (full run, resume from
+saved extraction and stored chunks, rejections, hash mismatch, embedding failure, supersession, progress renewals,
+loop), client ingestion calls, object transfer, and query embedding in the agent worker. 3 import contracts kept
+(ingestion in the business layer, embeddings in the data layer).
+
+**Verified live** (Compose stack, API, ingestion worker with Docling 2.156 on CPU and fake embeddings):
+`smoke-ingestion.py` passed 14/14 in 33 s: a 6-page paper READY at DONE with 7 active chunks, one vector each, one
+REFERENCE chunk, raw extraction saved, quality report from Docling; source enriched with title, DOI and year and still
+UNVERIFIED; full-text search finds the passage; a paper with two pages without text PARTIAL with a warning; a
+password-protected PDF FAILED after one attempt with "The PDF is password-protected"; a new version READY and
+current, the old chunks inactive and a finding citing them stale. `smoke-documents.py` 21/21 and
+`smoke-e2e-worker.py` (agent run with query vectors) also pass.
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/fetch-models.sh                     # once, optional: Docling and its models (else pypdf is used)
+scripts/run-api.sh                          # terminal 1
+scripts/run-ingestion-worker.sh             # terminal 2
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-ingestion.py)   # terminal 3
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
+**Next unit**: U11, Knowledge Hub.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -613,6 +703,11 @@ scripts/smoke-documents.py                  # terminal 2
 | D32 | U09 | The outbox repository and XADD moved from `execution` to `common.repository`; each module relays its own stream (`rw:agent-commands`, `rw:ingestion-commands`) | `execution` already depends on `document`, so the document module cannot use the execution outbox without a cycle (ArchUnit) |
 | D33 | U09 | Document responses add fields: `versionNo` on register and complete; `documentId`, `versionNo`, `jobStatus`, `errorCode` on status; `versionNo`, `sizeBytes`, `pageCount`, `createdAt` on list items; `reason` on FILE_REJECTED | The UI needs them for progress and history (FR-03); the blueprint examples are minimal |
 | D34 | U09 | DELETE marks citing findings stale and moves their evidence from the chunk to the source at once, in the same transaction that hides the document; the purge repeats it, then deletes files and rows | Ch.17.8 orders the steps (stale first, then unlink) but leaves the timing open; doing it at once keeps findings honest while the purge waits |
+| D35 | U10 | Extra internal endpoint `POST /internal/v1/ingestion-jobs/{id}/progress` renews the lease and records the stage (and the saved extraction) | Ch.19.4 lists claim, chunks and complete only, but Ch.22.1 resumes from the last saved stage and Ch.19.7 needs leases renewed while a long parse runs |
+| D36 | U10 | Ingestion callbacks carry `attemptNo` and are checked against the job's current attempt, not a grant token | The worker holds a service token (Ch.6.2); the attempt number is enough to fence a superseded worker, as for runs (Ch.19.7) |
+| D37 | U10 | The raw extraction is saved as `.../v{n}.extract.json` in object storage (`document_versions.extracted_text_key`) and reused by retries; it is purged with the document | Ch.22.1 "retries restart from the last stage whose output was saved"; Ch.22.1 Storage keeps raw extraction separately |
+| D38 | U10 | Docling and BGE-M3 are optional extras (`--extra docling`, `--extra bge`); defaults are `PDF_PARSER=auto` (Docling if installed, else pypdf) and `EMBEDDING_PROVIDER=fake` | The master prompt runs keyless and light by default; both models are several GB with torch |
+| D39 | U10 | Document status adds `errorMessage` | Ch.22.1 asks for a readable rejection reason; the blueprint's status example has none |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -663,6 +758,14 @@ scripts/smoke-documents.py                  # terminal 2
 | A43 | U09 | A duplicate is the same SHA-256 in any version or pending upload of a document of the same project that is not deleted, including the document receiving a new version. This also makes a repeated registration (double click) answer 409 with the first `documentId`, so the Idempotency-Key that Ch.20.1 recommends for uploads is not required. |
 | A44 | U09 | The PUT URL lasts 600 s, but completion is accepted until the upload is purged 24 h after registration (Ch.27.1), together with documents that never received a file. Every first upload creates a PAPER source (INCLUDED, titled from the file name, `metadata.origin = UPLOAD`) that ingestion will enrich (U10/U11). |
 | A45 | U09 | The Core checks size, `%PDF-` bytes and SHA-256. Encryption, the 500-page limit and the malware scan of Ch.22.1 run in the ingestion worker (U10), which parses the file in its sandbox (Ch.25.1). |
+| A46 | U10 | A PDF that opens with an empty password (owner-password restrictions only) is accepted; one that needs a user password is rejected. |
+| A47 | U10 | Malware scanning defaults to `none` (recorded as "not scanned" in the quality report); `MALWARE_SCANNER=clamav` uses a clamd daemon. A scanner outage is a retryable failure. |
+| A48 | U10 | OCR is off (Ch.22.1 MVP): a page with under 50 extracted characters counts as without text, and any such page makes the document PARTIAL with a warning (Ch.27.1 failure table). |
+| A49 | U10 | Tokens are counted as words and punctuation marks, independent of the embedding model; close to sub-word counts for English prose. |
+| A50 | U10 | Extracted metadata stays UNVERIFIED; it only fills a source created by upload that the user has not edited. Crossref/OpenAlex verification comes with U11/U12. The year is the most frequent plausible year on page 1, so it can differ from the publication year. |
+| A51 | U10 | When an older version finishes after a newer one is current, its chunks are stored but not activated. |
+| A52 | U10 | The embedding cache is in-process (LRU, 20,000 entries); a shared cache is not needed at this scale. |
+| A53 | U10 | No event is emitted to the browser when ingestion finishes (Ch.15.3 step 6); the UI polls the status endpoint until events for documents are added (U16). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -688,6 +791,10 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 - Browsers upload straight to SeaweedFS (`S3_PUBLIC_ENDPOINT`), which needs a CORS rule for the web origin; it is
   added with the frontend (U15). Scripts and tests are not affected.
+
+- The parse sandbox only blocks network access through proxy and offline settings; a network namespace or a
+  container without network comes with deployment hardening (U21).
+- `uv sync` installs exactly the extras it is given: run `scripts/fetch-models.sh --bge` again if BGE-M3 is in use.
 
 - VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
   "Unresolved compilation problems", run `mvn clean test`.

@@ -71,7 +71,14 @@ back to keyword rules (`--fallback`).
 Upload a document (Workflow A, steps 1-3): with the API running, `scripts/smoke-documents.py` registers a PDF, PUTs
 it straight to object storage through the presigned URL, completes it (the API checks size, `%PDF` bytes and
 SHA-256, then queues an INGEST command on `rw:ingestion-commands`), reads it back, deletes it and waits for the purge.
-Processing the file into chunks arrives with the ingestion worker (U10).
+
+Process uploads into searchable chunks (Workflow A, steps 4-6): with the API running,
+
+```bash
+scripts/fetch-models.sh                 # once, optional: Docling and its models (~0.9 GB); else pypdf is used
+scripts/run-ingestion-worker.sh         # terminal 2: reads rw:ingestion-commands, parses, chunks, embeds
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-ingestion.py)   # terminal 3
+```
 
 Run an agent end to end (fake LLM, no keys): with the API running and the catalog activated,
 

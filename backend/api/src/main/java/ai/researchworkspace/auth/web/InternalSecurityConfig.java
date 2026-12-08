@@ -23,7 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>{@code /internal/v1/admin/**}: issuer {@code ci-publisher} with scope {@code catalog:publish}.
  * {@code /internal/v1/executions/**}: issuer {@code agent-runtime}; attempt-scoped calls additionally carry the
- * per-attempt grant token, checked by the execution module. The public reverse proxy blocks {@code /internal} (U21).
+ * per-attempt grant token, checked by the execution module. {@code /internal/v1/ingestion-jobs/**}: issuer
+ * {@code agent-runtime}; callbacks name the attempt number they hold, checked by the document module. The public reverse proxy blocks {@code /internal} (U21).
  */
 @Configuration(proxyBeanMethods = false)
 public class InternalSecurityConfig {
@@ -61,6 +62,7 @@ public class InternalSecurityConfig {
                         .requestMatchers("/internal/v1/admin/**")
                         .access(issuerWithAuthority(CI_PUBLISHER, SCOPE_CATALOG_PUBLISH))
                         .requestMatchers("/internal/v1/executions/**").access(issuerWithAuthority(AGENT_RUNTIME, null))
+                        .requestMatchers("/internal/v1/ingestion-jobs/**").access(issuerWithAuthority(AGENT_RUNTIME, null))
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(o -> o
                         .jwt(j -> j.decoder(decoder))

@@ -35,7 +35,13 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `LLM_ANTHROPIC_FALLBACKS` | No (`true`) | U05 | Server-side refusal fallbacks for Claude models that support them; `false` turns them off. |
 | `ANTHROPIC_API_KEY` | Only if `LLM_PROVIDER=anthropic` | U05 | First choice: run `ant auth login` (browser sign-in to a Claude Console account) and leave this blank. Otherwise create a key in the Claude Console → API keys. Billed per token, separately from a Claude subscription. |
 | `LLM_BASE_URL`, `LLM_API_KEY` | Only if `LLM_PROVIDER=openai_compatible` | U05 | Any OpenAI-compatible endpoint, e.g. a local Ollama at `http://localhost:11434/v1` (key can be blank). |
-| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | Yes | U10 | `bge-m3` (local, about 2.3 GB download, no key) or `fake` (hash-based, tests only). |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | No (`fake`, `BAAI/bge-m3`) | U10 | `fake` (default: hash-based, deterministic, no download) or `bge-m3` (local, no key; `scripts/fetch-models.sh --bge` installs it and downloads about 2.3 GB). The model name is stored with every vector; changing it needs re-embedding. |
+| `EMBEDDING_DEVICE`, `EMBEDDING_BATCH` | No (library default, 32) | U10 | Device for BGE-M3 (`cpu`, `cuda`) and texts per embedding call. |
+| `PDF_PARSER` | No (`auto`) | U10 | `auto` uses Docling when installed (`scripts/fetch-models.sh`), else `pypdf`; `docling` or `pypdf` forces one. |
+| `DOCLING_ARTIFACTS_PATH` | No | U10 | Folder of the Docling models; `scripts/run-ingestion-worker.sh` sets it to `backend/agent-runtime/models/docling` when that exists. |
+| `PARSER_TIMEOUT_S`, `PARSER_MEMORY_MB` | No (600, 0 = no limit) | U10 | Time and address-space limit of one parse in its sandboxed process. |
+| `MALWARE_SCANNER`, `CLAMD_HOST`, `CLAMD_PORT` | No (`none`, localhost, 3310) | U10 | `clamav` scans each upload through a clamd daemon (run one yourself, e.g. the `clamav/clamav` image); `none` records the file as not scanned. |
+| `INGEST_CONCURRENCY`, `INGEST_PROGRESS_S` | No (1, 30) | U10 | Documents one ingestion worker processes at once (parsing is CPU-heavy), and how often it renews its 120 s lease. |
 | `OPENALEX_API_KEY` | Recommended | U12 | Free key from openalex.org (account settings). Without it, OpenAlex use is limited. |
 | `CROSSREF_MAILTO` | Recommended | U12 | Your contact email; puts requests in Crossref's "polite" pool. No signup. |
 | `SEMANTIC_SCHOLAR_API_KEY` | Optional | U12 | Request at semanticscholar.org/product/api. The adapter is off when blank. |

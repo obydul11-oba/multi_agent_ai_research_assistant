@@ -45,6 +45,25 @@ class Settings(BaseSettings):
     command_group: str = "agent-workers"
     dead_letter_stream: str = "rw:agent-commands:dead"
 
+    # ---- Embeddings (Ch.15.4, Ch.23.2) ----
+    embedding_provider: Literal["fake", "bge-m3"] = "fake"
+    embedding_model: str = "BAAI/bge-m3"                       # bge-m3 only; fake records "fake-hash-1024-v1"
+    embedding_device: str | None = None                        # e.g. "cpu", "cuda"; default: the library's choice
+    embedding_batch: int = Field(default=32, ge=1, le=256)
+
+    # ---- Ingestion worker (Ch.22) ----
+    pdf_parser: Literal["auto", "docling", "pypdf"] = "auto"   # auto: Docling when installed, else pypdf
+    parser_timeout_s: float = Field(default=600.0, gt=0)       # one parse, in its sandboxed process
+    parser_memory_mb: int = Field(default=0, ge=0)             # address-space limit of that process; 0 = none
+    malware_scanner: Literal["none", "clamav"] = "none"
+    clamd_host: str = "localhost"
+    clamd_port: int = 3310
+    ingest_concurrency: int = Field(default=1, ge=1, le=8)     # parsing is CPU-heavy
+    ingest_progress_s: float = Field(default=30.0, gt=0)       # lease renewal; the Core's lease is 120 s
+    ingest_stream: str = "rw:ingestion-commands"
+    ingest_group: str = "ingestion-workers"
+    ingest_dead_letter_stream: str = "rw:ingestion-commands:dead"
+
     def model_for(self, alias: str) -> str:
         return {"fast": self.llm_model_fast, "reasoning": self.llm_model_reasoning}[alias]
 

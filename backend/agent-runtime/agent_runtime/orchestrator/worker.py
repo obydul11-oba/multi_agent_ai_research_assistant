@@ -27,6 +27,7 @@ from typing import Any
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent_runtime.core.client import Claim, CoreClient, CoreUnavailable, Superseded
+from agent_runtime.embeddings.base import Embedder
 from agent_runtime.errors import AgentError, ErrorClass
 from agent_runtime.llm.gateway import LLMGateway
 from agent_runtime.orchestrator.engine import ExecutionEngine
@@ -45,8 +46,8 @@ MESSAGE_MAX = 1000
 class AttemptCore:
     """The engine's view of the Core for one attempt: carries the grant and buffers logs until the next flush."""
 
-    def __init__(self, client: CoreClient, queue: CommandQueue, claim: Claim):
-        self.client, self.queue, self.claim = client, queue, claim
+    def __init__(self, client: CoreClient, queue: CommandQueue, claim: Claim, embedder: Embedder | None = None):
+        self.client, self.queue, self.claim, self.embedder = client, queue, claim, embedder
         self.cancelled = False
         self._tool_logs: list[dict] = []
         self._usage: list[dict] = []
@@ -58,6 +59,16 @@ class AttemptCore:
     # ---- engine CoreApi ---------------------------------------------------------------------------------------
 
     async def search_knowledge(self, spec: ExecutionSpec, queries: list[str]) -> list[Passage]:
+        """Hybrid search when an embedder is configured (Ch.15.9); lexical only if embedding fails."""
+        queries = queries[:5]
+        if self.embedder is not None and queries:
+            try:
+                vectors = await self.embedder.embed(queries)
+            except Exception:
+                log.warning("query embedding failed; searching lexically", exc_info=True)
+            else:
+                return await self.client.search_knowledge(spec, self.claim.grant, queries, embeddings=vectors,
+                                                          embedding_model=self.embedder.model)
         return await self.client.search_knowledge(spec, self.claim.grant, queries)
 
     async def emit(self, spec: ExecutionSpec, event_type: str, payload: dict) -> None:
@@ -100,8 +111,9 @@ class Worker:
     def __init__(self, queue: CommandQueue, client: CoreClient, agents: AgentRegistry, tools: ToolRegistry,
                  llm: LLMGateway, checkpointer: BaseCheckpointSaver, worker_id: str, concurrency: int = 4,
                  heartbeat_s: float = 15.0, result_window_s: float = 600.0, reclaim_idle_s: float = 120.0,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, embedder: Embedder | None = None):
         self.queue, self.client, self.agents, self.tools = queue, client, agents, tools
+        self.embedder = embedder
         self.llm, self.checkpointer, self.worker_id = llm, checkpointer, worker_id
         self.concurrency, self.heartbeat_s = concurrency, heartbeat_s
         self.result_window_s, self.reclaim_idle_s = result_window_s, reclaim_idle_s
@@ -178,7 +190,7 @@ class Worker:
     async def attempt(self, command: Command, claim: Claim) -> bool:
         """Runs one claimed attempt and delivers its outcome. Returns whether the message may be acknowledged."""
         spec = claim.spec
-        core = AttemptCore(self.client, self.queue, claim)
+        core = AttemptCore(self.client, self.queue, claim, self.embedder)
         engine = ExecutionEngine(self.agents, self.tools, self.llm, core, self.checkpointer,
                                  core.tool_log, core.usage_log)
         run = asyncio.create_task(self._run(engine, core, claim))
@@ -300,6 +312,7 @@ def failure(error_class: ErrorClass, code: str, message: str, status: str = "FAI
 async def serve() -> None:
     from redis.asyncio import Redis
 
+    from agent_runtime.embeddings.factory import create_embedder
     from agent_runtime.llm.factory import build_llm_gateway
     from agent_runtime.orchestrator.bootstrap import build_agent_registry
     from agent_runtime.orchestrator.checkpoint import postgres_checkpointer
@@ -323,7 +336,8 @@ async def serve() -> None:
         async with postgres_checkpointer(settings.runtime_database_url) as saver:
             worker = Worker(queue, client, build_agent_registry(), ToolRegistry(), build_llm_gateway(settings),
                             saver, worker_id, settings.worker_concurrency, settings.worker_heartbeat_s,
-                            settings.worker_result_retry_s, settings.worker_reclaim_idle_s)
+                            settings.worker_result_retry_s, settings.worker_reclaim_idle_s,
+                            embedder=create_embedder(settings))
             log.info("worker %s reading %s as %s (concurrency %s)", worker_id, settings.command_stream,
                      settings.command_group, settings.worker_concurrency)
             await worker.run(stop)

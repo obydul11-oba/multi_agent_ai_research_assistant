@@ -60,10 +60,10 @@ class DocumentController {
     record ListResponse(List<DocumentView> items, String nextCursor) {}
 
     record StatusResponse(UUID documentId, String status, Integer versionNo, String stage, String jobStatus,
-                          String errorCode, Integer pageCount, List<String> warnings) {
+                          String errorCode, String errorMessage, Integer pageCount, List<String> warnings) {
         static StatusResponse of(DocumentService.Status s) {
             return new StatusResponse(s.documentId(), s.status().name(), s.versionNo(), s.stage(), s.jobStatus(),
-                    s.errorCode(), s.pageCount(), s.warnings());
+                    s.errorCode(), s.errorMessage(), s.pageCount(), s.warnings());
         }
     }
 
