@@ -25,14 +25,14 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U15 | Frontend foundation | DONE |
 | U16 | Frontend workspace | DONE |
 | U17 | Frontend knowledge and results | DONE |
-| U18 | Agents: Question/Hypothesis and Methodology | TODO |
+| U18 | Agents: Question/Hypothesis and Methodology | DONE |
 | U19 | Agents: Dataset Discovery and Statistical Analysis | TODO |
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 215 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 198 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept; web 47 unit tests (`cd frontend && npm test`) and 11 Playwright journeys
+**Test suites (2026-12-08, Docker available):** Java 217 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 216 passed (`cd backend/agent-runtime && uv run pytest`);
+`uv run lint-imports`: 3 contracts kept; web 52 unit tests (`cd frontend && npm test`) and 12 Playwright journeys
 (`npm run e2e`, needs the API, runtime, agent worker and ingestion worker running).
 
 ## U00: Environment and repository bootstrap
@@ -1171,6 +1171,79 @@ candidate source. Axe on every screen.
 
 **Next unit**: U18, Agents: Question/Hypothesis and Methodology.
 
+## U18: Agents: Question/Hypothesis and Methodology
+
+**Built** (blueprint Ch.12.6-12.7, Ch.12.1)
+- Research Question and Hypothesis Agent (`question-hypothesis` 1.1.0, `agents/question_hypothesis.py`):
+  - Input: topic, optional draft question, constraints (time, data, resources). Runs with or without documents
+    (A98): passages from the project and approved findings (notably approved gaps) are context; their absence is
+    stated.
+  - Output: questions with clarity and scope assessments (`refines_draft` only when a draft was given),
+    objectives, hypotheses (independent, dependent and control variables, direction, null form, falsification
+    test), assumptions.
+  - Governing rule: every hypothesis becomes a claim `Hypothesis: <statement>` of type HYPOTHESIS without evidence;
+    a model claim restating a hypothesis is folded into it whatever type the model gave (A101); after the evidence
+    check a hypothesis claim is forced back to HYPOTHESIS. Neither the runtime checks nor the Core ever upgrade a
+    type; bulk approval accepts SUPPORTED only; approving keeps HYPOTHESIS.
+  - Failure modes flagged by fixed rules (`flags`, set by the platform only; D84, A99): COMPOUND (more than one
+    outcome, or two predictions joined), NULL_NOT_DISTINCT, FALSIFICATION_VAGUE, VARIABLE_OVERLAP; each flagged
+    hypothesis also gets a limitation in words. Nothing is silently fixed.
+  - Proposes a handoff to `methodology.design` with the question; the Core maps it to the Methodology agent and the
+    person fills in the discipline before accepting.
+- Research Methodology Agent (`methodology` 1.1.0, `agents/methodology.py`):
+  - Input: research question, discipline, constraints, ethical considerations.
+  - Output: recommended design (approach, design, rationale), alternatives with trade-offs, framework, procedure,
+    evaluation strategy, validity threats with mitigations, ethics flag and notes.
+  - Governing rule: at least one alternative that is a different design from the recommendation, with trade-offs
+    of substance; enforced by the output schema, so a violation gets the one repair (D85). Ethics: a fixed term list
+    (participants, interviews, surveys, patients, personal or health data, minors, animals, farmers and households,
+    ...) over the input and the proposed procedure sets `ethics_review_likely` and names what triggered it; the
+    model may add notes but cannot clear the flag; a note says this is not ethics or legal advice (A100). A design
+    without validity threats gets a limitation.
+- Both agents are registered in the runtime (`AGENT_CLASSES`), with fake-provider behaviour (`llm/fake_design.py`):
+  the fake question run includes a well-formed and a deliberately weak hypothesis (flags shown) and a restated
+  hypothesis as SUPPORTED (folded); the fake methodology leaves the ethics flag to the platform.
+- Manifests bumped to 1.1.0 with updated instructions; output contracts regenerated (`contracts/agents/*/1`).
+- Core: the stored Markdown (`OutputRenderer`, used for the text view and the conversation) renders research
+  questions, objectives, hypotheses with variables and platform checks, assumptions, and the methodology (design,
+  alternatives, framework, procedure, evaluation, threats, ethics).
+- Web: result screen views for both formats (`features/results/DesignViews.tsx`): questions, objectives,
+  hypotheses labelled as hypotheses with the platform's checks in words; the ethics warning first, recommended
+  design, alternatives with trade-offs, procedure, threats table. The Markdown export includes these sections.
+- Evaluation (Ch.12.6-12.7 measures): rubrics `evals/agents/question-hypothesis/rubric.json` (clarity, testability,
+  scope) and `evals/agents/methodology/rubric.json` (appropriateness, threats identified, justification quality),
+  a ratings format sample, and `python -m agent_runtime.evals.rubric rubric.json ratings.json`: per criterion each
+  rater's mean, exact and within-one agreement and quadratic weighted kappa; out-of-scale scores, unknown criteria
+  or other than two raters are errors (A102).
+
+**Tests**: Python 216 (was 198): hypothesis flags (each rule), hypotheses as HYPOTHESIS claims and folding, no check
+can change a hypothesis claim, `refines_draft` only with a draft, missing findings stated, alternative required and
+different (schema), ethics terms as words, the platform sets the ethics flag and the model cannot clear it, the
+no-threats limitation, fake runs through the real engine for both agents (with and without documents), the rubric
+scorer. Java 217 (was 215): Markdown for questions and hypotheses and for the methodology. Web unit tests 52 (was
+47): the hypothesis view (label, flags in words), the methodology view (ethics warning, alternatives, threats),
+export sections. Playwright 12 journeys (was 11): Question and Hypothesis from its form with no documents -> result
+with flagged hypotheses -> follow-up into Methodology (the form refuses to start until the discipline is filled)
+-> methodology result. Axe on every screen.
+
+**Verified live** (Compose stack, API, runtime, agent worker, catalog activated at 1.1.0):
+`smoke-design-agents.py` 17/17: both agents at 1.1.0; question run without documents; compound hypothesis flagged;
+both hypotheses HYPOTHESIS findings, none SUPPORTED; bulk approval refused (422 BULK_NOT_ALLOWED), approval keeps
+HYPOTHESIS; stored Markdown has questions and hypotheses; handoff mapped to Methodology with the question and no
+discipline; accept without it 400 VALIDATION_FAILED, with it 202 and the run completes with a different
+alternative and no ethics flag; a farmer study gets the platform's ethics flag, also in the stored Markdown.
+12/12 Playwright journeys; `next build` succeeds.
+
+**Run and test**
+```bash
+scripts/publish-catalog.sh --activate            # activates question-hypothesis@1.1.0 and methodology@1.1.0
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-design-agents.py)
+(cd backend/agent-runtime && uv run python -m agent_runtime.evals.rubric \
+   ../../evals/agents/question-hypothesis/rubric.json ../../evals/agents/question-hypothesis/ratings-sample.json)
+```
+
+**Next unit**: U19, Agents: Dataset Discovery and Statistical Analysis.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -1257,6 +1330,8 @@ candidate source. Axe on every screen.
 | D81 | U17 | Added `GET /projects/{id}/chunks/{chunkId}` (passage with page, section, document, version) | The evidence drawer (Ch.24.6) must show the quote in its passage, and results cite chunk ids that Ch.20 has no route to read |
 | D82 | U17 | Export is Markdown, built in the browser from the run output | Ch.21.2 #11 asks for export without a format or route; Markdown keeps the citations readable and needs no server rendering. Other formats can follow from it |
 | D83 | U17 | Agent and note Markdown is rendered by a small in-house renderer that only builds React elements (no HTML, no images) | Ch.21.8 forbids remote images and needs every link's domain shown; a renderer without an HTML path cannot inject markup and needs no sanitiser dependency |
+| D84 | U18 | Hypotheses carry `flags` set only by the platform (COMPOUND, NULL_NOT_DISTINCT, FALSIFICATION_VAGUE, VARIABLE_OVERLAP); both agents bumped to 1.1.0 | Ch.12.6 names untestable and compound hypotheses as the main failure modes but gives no check; fixed rules flag them for the person without rewriting the model's text. The version bump is needed because the manifest hash covers the configuration, not the schemas (see Known issues) |
+| D85 | U18 | Methodology's "at least one alternative" is an output-schema rule (an alternative must differ from the recommendation, trade-offs of at least 20 characters); the ethics flag comes from a fixed term list the model cannot clear | A schema rule gets the engine's one repair instead of a silent fix; a fixed list makes "flags where ethics approval is likely" (Ch.12.7) dependable whatever the model writes |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -1359,6 +1434,11 @@ candidate source. Axe on every screen.
 | A95 | U17 | "Open the PDF at page N" opens the short-lived download URL with `#page=N` in a new tab (the browser's PDF viewer) instead of an in-page viewer; the highlight is in the drawer's passage text. |
 | A96 | U17 | A follow-up opens a new conversation titled "Follow-up: <capability>" with the target agent; a retry after a failed accept reuses that conversation and Idempotency-Key. |
 | A97 | U17 | The e2e suite registers more than the 10-per-hour IP limit allows; on the local stack the counters are cleared before the suite and before the knowledge journeys (`e2e/limits.ts`). |
+| A98 | U18 | Question/Hypothesis and Methodology run without documents (their inputs carry the topic or question); passages and approved findings are context when present. |
+| A99 | U18 | The hypothesis checks are English pattern and structure rules: more than one dependent variable or a joining phrase means compound; a falsification test needs a measurable word (measure, compare, percent, accuracy, higher, ...). They flag, never block. |
+| A100 | U18 | The ethics term list is English and errs towards flagging (e.g. "student", "household"); it only raises the flag. The notes are not ethics or legal advice. |
+| A101 | U18 | A model claim restates a hypothesis when the statements are equal, or one contains the other and both are at least 20 characters (case and spacing ignored). |
+| A102 | U18 | Rubric scoring takes exactly two raters with whole-number scores on the rubric's scale; agreement is reported as exact, within one point and quadratic weighted kappa (undefined when there is no variation). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -1383,6 +1463,11 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Appendix D `pom.xml` says Java 21 + Boot 4.1.3; stack says Java 25 + Boot 4.2 | Decided in U01: 25 + 4.2.0 (D7) |
 
 ## Known issues
+
+- The manifest hash (`manifestSha256`) covers the agent configuration, not its input and output schemas: a schema
+  change without a version bump publishes as UNCHANGED and the Core keeps validating against the old schema. Bump
+  the manifest version whenever an agent's schemas change (done for U18; U19 and U20 must do the same).
+- The hypothesis checks (A99) and the ethics term list (A100) are English only.
 
 - Browser uploads need the web origin in `S3_CORS_ORIGINS` (D79); a bucket provisioned outside the Core
   (`S3_CREATE_BUCKET=false`) needs the same CORS rule set by infrastructure.

@@ -1,0 +1,10 @@
+{
+  "about": "Expert rubric for the Research Methodology Agent (blueprint Ch.12.7 evaluation: appropriateness, threats identified, justification quality). Two raters score every run independently, 1 (poor) to 5 (excellent); python -m agent_runtime.evals.rubric rubric.json ratings.json reports means, agreement and weighted kappa.",
+  "agent": "methodology",
+  "scale": {"min": 1, "max": 5},
+  "criteria": {
+    "appropriateness": "The recommended design answers the question within the discipline's norms and the stated constraints; the alternative is genuinely different. 5: what an expert would recommend. 1: wrong design or generic advice.",
+    "threats_identified": "The main threats to validity for this design are named with workable mitigations, and ethics needs are flagged where they apply. 5: nothing important missing. 1: none or irrelevant threats.",
+    "justification_quality": "The rationale and trade-offs explain why, for this question, with specific reasons. 5: specific and convincing. 1: no reasons or boilerplate."
+  }
+}

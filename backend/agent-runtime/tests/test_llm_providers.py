@@ -46,7 +46,9 @@ def test_fake_output_is_valid_for_every_agent(agent_id):
     reply = complete(FakeLLMGateway(), schema=output_model.model_json_schema())
     parsed = output_model.model_validate_json(reply.text)
     assert FAKE_NOTICE in parsed.limitations
-    supported = [c for c in parsed.claims if c.finding_type == "SUPPORTED"]
+    # Quoted SUPPORTED claims; the question-hypothesis fake also restates a hypothesis as an unquoted SUPPORTED
+    # claim on purpose, for the platform to fold into its HYPOTHESIS claim.
+    supported = [c for c in parsed.claims if c.finding_type == "SUPPORTED" and c.evidence]
     assert len(supported) == 2
     texts = {p.chunk_id: " ".join(p.text.split()) for p in PASSAGES}
     for claim in supported:  # verbatim quotes: the evidence gate will keep them SUPPORTED

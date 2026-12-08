@@ -19,6 +19,7 @@ import { EvidenceDrawer, type EvidenceTarget } from "@/features/evidence/Evidenc
 import { useExecution } from "@/features/executions/api";
 import { statusLabel } from "@/features/executions/status";
 import { useFindings } from "@/features/knowledge/api";
+import { MethodologyView, QuestionsAndHypotheses } from "./DesignViews";
 import { exportMarkdown } from "./exportMarkdown";
 import {
   candidates, disagreements, gaps, KNOWN_SCHEMAS, matrix, paperSummaries, readPayload, searchLog, strings,
@@ -72,7 +73,7 @@ export function ResultViewer() {
                   description={<>Finished {e.finishedAt ? new Date(e.finishedAt).toLocaleString() : ""} ·{" "}
                     <Link className="underline" href={runsHref}>Run details</Link></>}
                   actions={<ExportButton projectId={projectId} executionId={executionId} title={`${agentName(e.agentId)} result`}
-                                         payload={payload} />} />
+                                         payload={payload} schemaId={e.output.schemaId ?? ""} />} />
       {!known && (
         <div className="mb-6">
           <Alert tone="info" title="Shown as text">
@@ -93,6 +94,8 @@ export function ResultViewer() {
           {schemaId === "literature-review/1" && <LiteratureReview raw={payload.raw} docName={docName} onOpen={setTarget} />}
           {schemaId === "research-gap/1" && <GapList raw={payload.raw} onOpen={setTarget} />}
           {schemaId === "research-discovery/1" && <Candidates projectId={projectId} raw={payload.raw} />}
+          {schemaId === "question-hypothesis/1" && <QuestionsAndHypotheses raw={payload.raw} />}
+          {schemaId === "methodology/1" && <MethodologyView raw={payload.raw} />}
           {payload.limitations.length > 0 && (
             <section aria-labelledby="lim-h">
               <h2 id="lim-h" className="mb-2 text-lg font-semibold">Limitations</h2>
@@ -366,8 +369,8 @@ function Candidates({ projectId, raw }: { projectId: string; raw: Record<string,
 }
 
 /** Export as Markdown; UNVERIFIED claims are left out unless the person includes them (Ch.21.8). */
-function ExportButton({ projectId, executionId, title, payload }: {
-  projectId: string; executionId: string; title: string; payload: ReturnType<typeof readPayload>;
+function ExportButton({ projectId, executionId, title, payload, schemaId }: {
+  projectId: string; executionId: string; title: string; payload: ReturnType<typeof readPayload>; schemaId: string;
 }) {
   const qc = useQueryClient();
   const [includeUnverified, setInclude] = useState(false);
@@ -390,7 +393,7 @@ function ExportButton({ projectId, executionId, title, payload }: {
           }));
         } catch { /* a passage that is gone is cited without its page */ }
       }));
-      const md = exportMarkdown(title, payload, passages, includeUnverified);
+      const md = exportMarkdown(title, payload, passages, includeUnverified, schemaId);
       const url = URL.createObjectURL(new Blob([md], { type: "text/markdown;charset=utf-8" }));
       const a = document.createElement("a");
       a.href = url;

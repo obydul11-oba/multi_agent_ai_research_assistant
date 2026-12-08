@@ -110,8 +110,16 @@ approves findings, runs Research Gap (evidence-backed and speculative gaps with 
 proposal to search for papers: the Core maps it to Research Discovery, keeps only valid input fields and starts it
 through the normal path. Proposals are listed at `GET /api/v1/projects/{id}/handoffs` and expire after 14 days.
 
+Formulate questions and hypotheses, then design a study: with the API, runtime and agent worker running and the
+catalog activated (`scripts/publish-catalog.sh --activate`),
+`(cd backend/agent-runtime && uv run python ../../scripts/smoke-design-agents.py)` runs Question and Hypothesis on a
+topic (every hypothesis a HYPOTHESIS finding, weak ones flagged), follows its handoff into Methodology and checks the
+ethics flag. Score runs against the rubrics with two raters:
+`(cd backend/agent-runtime && uv run python -m agent_runtime.evals.rubric ../../evals/agents/methodology/rubric.json ratings.json)`
+(format: `evals/agents/question-hypothesis/ratings-sample.json`).
+
 Open the web app: with the API running, `scripts/run-web.sh` serves it at http://localhost:3000 (sign in, projects,
-Ask, agents and their workspaces, documents, runs, conversations, settings; it proxies `/api/*` to the API). Browser
+Ask, agents and their workspaces, documents, runs and results, knowledge, conversations, settings; it proxies `/api/*` to the API). Browser
 uploads go straight to storage, which accepts the origins in `S3_CORS_ORIGINS`. Tests: `(cd frontend && npm test)`
 for unit tests and, with the API, `scripts/run-runtime.sh`, `scripts/run-worker.sh` and
 `scripts/run-ingestion-worker.sh` running, `(cd frontend && npx playwright install chromium && npm run e2e)` for the

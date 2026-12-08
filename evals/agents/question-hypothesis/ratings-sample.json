@@ -1,0 +1,8 @@
+{
+  "about": "Ratings format: one item per scored run, each rater's score per rubric criterion. These numbers are illustrative only.",
+  "items": [
+    {"id": "run-1", "raters": {"A": {"clarity": 4, "testability": 3, "scope": 4}, "B": {"clarity": 4, "testability": 2, "scope": 5}}},
+    {"id": "run-2", "raters": {"A": {"clarity": 5, "testability": 4, "scope": 4}, "B": {"clarity": 4, "testability": 4, "scope": 4}}},
+    {"id": "run-3", "raters": {"A": {"clarity": 2, "testability": 2, "scope": 3}, "B": {"clarity": 3, "testability": 1, "scope": 3}}}
+  ]
+}

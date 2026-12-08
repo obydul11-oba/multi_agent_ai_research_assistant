@@ -1,0 +1,10 @@
+{
+  "about": "Rubric for the Research Question and Hypothesis Agent (blueprint Ch.12.6 evaluation: rubric scores from two raters for clarity, testability and scope). Two raters score every run independently on each criterion, 1 (poor) to 5 (excellent), then python -m agent_runtime.evals.rubric rubric.json ratings.json reports means, agreement and weighted kappa. Score the run as a whole: the questions for clarity and scope, the hypotheses for testability.",
+  "agent": "question-hypothesis",
+  "scale": {"min": 1, "max": 5},
+  "criteria": {
+    "clarity": "Each question names its population or setting, its outcome and what is compared; no undefined terms. 5: a stranger could design a study from it. 1: vague or several questions in one.",
+    "testability": "Each hypothesis makes one prediction about measurable variables, has a distinct null form and a concrete falsifying observation. 5: all hypotheses could be tested as written. 1: untestable or compound.",
+    "scope": "Questions fit the stated constraints (time, data, resources) and one study. 5: feasible as stated. 1: far too broad or too narrow to matter."
+  }
+}

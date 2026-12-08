@@ -124,5 +124,75 @@ export function searchLog(p: Record<string, unknown>) {
   });
 }
 
+// ---- question and hypothesis ----------------------------------------------------------------------------------------
+
+export interface ResearchQuestion {
+  question: string; clarity_assessment?: string; scope_assessment?: string; refines_draft: boolean;
+}
+export interface Hypothesis {
+  statement: string; independent: string[]; dependent: string[]; control: string[]; direction?: string;
+  null_hypothesis?: string; falsification_test?: string; flags: string[];
+}
+
+/** What each platform check on a hypothesis means (Ch.12.6 failure modes); the flags come from fixed rules. */
+export const FLAG_TEXT: Record<string, string> = {
+  COMPOUND: "May be compound: one prediction per outcome is easier to test.",
+  NULL_NOT_DISTINCT: "The null form does not state a distinct no-effect outcome.",
+  FALSIFICATION_VAGUE: "The falsification test names no concrete observation or threshold.",
+  VARIABLE_OVERLAP: "A variable is listed as both independent and dependent.",
+};
+
+export function researchQuestions(p: Record<string, unknown>): ResearchQuestion[] {
+  return arr(p.questions, (x) => {
+    const o = obj(x);
+    const question = str(o?.question);
+    return question ? { question, clarity_assessment: str(o?.clarity_assessment),
+      scope_assessment: str(o?.scope_assessment), refines_draft: o?.refines_draft === true } : null;
+  });
+}
+
+export function hypotheses(p: Record<string, unknown>): Hypothesis[] {
+  const list = (v: unknown) => arr(v, (y) => str(y) ?? null);
+  return arr(p.hypotheses, (x) => {
+    const o = obj(x);
+    const statement = str(o?.statement);
+    return statement ? { statement, independent: list(o?.independent_variables), dependent: list(o?.dependent_variables),
+      control: list(o?.control_variables), direction: str(o?.direction), null_hypothesis: str(o?.null_hypothesis),
+      falsification_test: str(o?.falsification_test), flags: list(o?.flags) } : null;
+  });
+}
+
+// ---- methodology ----------------------------------------------------------------------------------------------------
+
+export interface Design { approach?: string; design: string; rationale?: string; trade_offs?: string }
+export interface Methodology {
+  recommended?: Design; alternatives: Design[]; framework?: string; procedure: string[]; evaluation?: string;
+  threats: { threat: string; mitigation?: string }[]; ethicsLikely: boolean; ethicsNotes: string[];
+}
+
+const design = (v: unknown): Design | null => {
+  const o = obj(v);
+  const d = str(o?.design);
+  return d ? { approach: str(o?.approach), design: d, rationale: str(o?.rationale), trade_offs: str(o?.trade_offs) } : null;
+};
+
+export function methodology(p: Record<string, unknown>): Methodology {
+  return {
+    recommended: design(p.recommended_design) ?? undefined,
+    alternatives: arr(p.alternatives, design),
+    framework: str(p.framework),
+    procedure: strings(p, "procedure"),
+    evaluation: str(p.evaluation_strategy),
+    threats: arr(p.validity_threats, (x) => {
+      const o = obj(x);
+      const threat = str(o?.threat);
+      return threat ? { threat, mitigation: str(o?.mitigation) } : null;
+    }),
+    ethicsLikely: p.ethics_review_likely === true,
+    ethicsNotes: strings(p, "ethics_notes"),
+  };
+}
+
 /** Output formats this viewer has a dedicated view for; anything else falls back to the stored Markdown. */
-export const KNOWN_SCHEMAS = new Set(["literature-review/1", "research-gap/1", "research-discovery/1"]);
+export const KNOWN_SCHEMAS = new Set(["literature-review/1", "research-gap/1", "research-discovery/1",
+                                      "question-hypothesis/1", "methodology/1"]);

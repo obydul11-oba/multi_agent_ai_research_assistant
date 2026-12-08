@@ -151,4 +151,4 @@ class FakeLLMGateway:
 
 
 # Agent-specific fake behaviour registers itself on import (it needs TOOL_PLANS and ENRICHERS defined above).
-from agent_runtime.llm import fake_discovery, fake_gap, fake_review  # noqa: E402,F401
+from agent_runtime.llm import fake_design, fake_discovery, fake_gap, fake_review  # noqa: E402,F401

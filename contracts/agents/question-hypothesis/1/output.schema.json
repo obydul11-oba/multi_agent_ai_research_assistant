@@ -116,6 +116,13 @@
           "title": "Falsification Test",
           "type": "string"
         },
+        "flags": {
+          "items": {
+            "$ref": "#/$defs/HypothesisFlag"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
         "independent_variables": {
           "items": {
             "type": "string"
@@ -129,6 +136,7 @@
           "type": "string"
         },
         "statement": {
+          "minLength": 10,
           "title": "Statement",
           "type": "string"
         }
@@ -144,6 +152,17 @@
       "title": "Hypothesis",
       "type": "object"
     },
+    "HypothesisFlag": {
+      "description": "Set by the platform's rules, never by the model (Ch.12.6 main failure modes).",
+      "enum": [
+        "COMPOUND",
+        "NULL_NOT_DISTINCT",
+        "FALSIFICATION_VAGUE",
+        "VARIABLE_OVERLAP"
+      ],
+      "title": "HypothesisFlag",
+      "type": "string"
+    },
     "ResearchQuestion": {
       "additionalProperties": false,
       "properties": {
@@ -152,6 +171,7 @@
           "type": "string"
         },
         "question": {
+          "minLength": 10,
           "title": "Question",
           "type": "string"
         },
@@ -222,6 +242,7 @@
       "items": {
         "$ref": "#/$defs/ResearchQuestion"
       },
+      "minItems": 1,
       "title": "Questions",
       "type": "array"
     },

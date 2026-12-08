@@ -7,10 +7,12 @@
           "$ref": "#/$defs/Approach"
         },
         "design": {
+          "minLength": 5,
           "title": "Design",
           "type": "string"
         },
         "trade_offs": {
+          "minLength": 20,
           "title": "Trade Offs",
           "type": "string"
         }
@@ -65,10 +67,12 @@
           "$ref": "#/$defs/Approach"
         },
         "design": {
+          "minLength": 5,
           "title": "Design",
           "type": "string"
         },
         "rationale": {
+          "minLength": 20,
           "title": "Rationale",
           "type": "string"
         }
