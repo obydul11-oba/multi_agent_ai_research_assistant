@@ -8,8 +8,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Timers for {@link ExecutionMaintenance} (Ch.13.3: leases of 60 s renewed every 15 s; Ch.19.3: reconcile after
- * 2 min). Off when {@code rw.execution.scheduling-enabled=false}, as in tests, which drive the passes by hand.
+ * Timers for {@link ExecutionMaintenance} and handoff expiry (Ch.13.3: leases of 60 s renewed every 15 s;
+ * Ch.19.3: reconcile after 2 min; Ch.14.3: handoffs expire after 14 days). Off when {@code rw.execution.scheduling-enabled=false}, as in tests, which drive the passes by hand.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -18,9 +18,11 @@ class ExecutionScheduler {
     private static final Logger log = LoggerFactory.getLogger(ExecutionScheduler.class);
 
     private final ExecutionMaintenance maintenance;
+    private final HandoffService handoffs;
 
-    ExecutionScheduler(ExecutionMaintenance maintenance) {
+    ExecutionScheduler(ExecutionMaintenance maintenance, HandoffService handoffs) {
         this.maintenance = maintenance;
+        this.handoffs = handoffs;
     }
 
     @Scheduled(fixedDelay = 500, initialDelay = 2_000)
@@ -41,6 +43,12 @@ class ExecutionScheduler {
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
     void reconcile() {
         run("reconciler", maintenance::reconcileOnce);
+    }
+
+    /** Handoff proposals expire after 14 days (Ch.14.3); hourly is precise enough. */
+    @Scheduled(fixedDelay = 3_600_000, initialDelay = 60_000)
+    void expireHandoffs() {
+        run("handoff-expiry", handoffs::expireOld);
     }
 
     private static void run(String name, java.util.function.IntSupplier pass) {

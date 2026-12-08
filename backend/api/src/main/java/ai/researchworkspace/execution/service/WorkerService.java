@@ -84,6 +84,7 @@ public class WorkerService {
     private final KnowledgeQueries knowledge;
     private final FindingRecorder findings;
     private final SourceRecorder sources;
+    private final HandoffService handoffs;
     private final SchemaValidator schemas;
     private final ExecutionLimits limits;
     private final Clock clock;
@@ -92,7 +93,8 @@ public class WorkerService {
     public WorkerService(ExecutionRepository executions, ExecutionLifecycle lifecycle, ExecutionEvents events,
                          GrantTokens grants, AgentCatalogService agents, ConversationService conversations,
                          KnowledgeQueries knowledge, FindingRecorder findings, SourceRecorder sources,
-                         SchemaValidator schemas, ExecutionLimits limits, Clock clock, JsonMapper json) {
+                         HandoffService handoffs, SchemaValidator schemas, ExecutionLimits limits, Clock clock,
+                         JsonMapper json) {
         this.executions = executions;
         this.lifecycle = lifecycle;
         this.events = events;
@@ -102,6 +104,7 @@ public class WorkerService {
         this.knowledge = knowledge;
         this.findings = findings;
         this.sources = sources;
+        this.handoffs = handoffs;
         this.schemas = schemas;
         this.limits = limits;
         this.clock = clock;
@@ -425,12 +428,32 @@ public class WorkerService {
                 proposed(output, r.evidenceChecks(), version.findingCategory()));
         SourceRecorder.Recorded recorded = sources.recordDiscovered(e.projectId(), e.id(),
                 discovered(output, r.sourceChecks()));
+        List<UUID> handoffIds = handoffs.propose(e, proposals(output));
         executions.complete(e.id(), r.contextManifest());
         String summary = output.get("summary") instanceof String s && !s.isBlank() ? s : "The run completed.";
         conversations.appendFromExecution(e.projectId(), e.conversationId(), Message.AuthorType.AGENT, summary, e.id());
         lifecycle.status(e.id(), ExecutionStatus.COMPLETED, Map.of("outputId", outputId.toString(),
-                "findingCount", findingIds.size(), "sourceCount", recorded.sourceIds().size()));
+                "findingCount", findingIds.size(), "sourceCount", recorded.sourceIds().size(),
+                "handoffCount", handoffIds.size()));
         return ExecutionStatus.COMPLETED;
+    }
+
+    /** The output's {@code handoffs} (Ch.14.3); the schema already checked their shape. */
+    @SuppressWarnings("unchecked")
+    static List<HandoffService.Proposal> proposals(Map<String, Object> output) {
+        if (!(output.get("handoffs") instanceof List<?> list)) {
+            return List.of();
+        }
+        List<HandoffService.Proposal> out = new ArrayList<>();
+        for (Object o : list) {
+            if (o instanceof Map<?, ?> m) {
+                Object input = m.get("proposed_input");
+                out.add(new HandoffService.Proposal(m.get("needed_capability") instanceof String c ? c : null,
+                        m.get("reason") instanceof String r ? r : null,
+                        input instanceof Map<?, ?> in ? (Map<String, Object>) in : Map.of()));
+            }
+        }
+        return out;
     }
 
     private ExecutionStatus waiting(Execution e, int attemptNo, Result r) {
@@ -527,24 +550,39 @@ public class WorkerService {
     }
 
     /** Chunk ids cited as evidence by claims (AgentOutput.claims[].evidence[].chunk_id). */
+    /** Chunk ids cited by claims, and by research gaps' supporting and counter quotes (Ch.12.5). */
     private static Set<UUID> citedChunks(Map<String, Object> output, List<String> problems) {
         Set<UUID> ids = new LinkedHashSet<>();
         if (output.get("claims") instanceof List<?> claims) {
             for (Object c : claims) {
-                if (c instanceof Map<?, ?> claim && claim.get("evidence") instanceof List<?> evidence) {
-                    for (Object ev : evidence) {
-                        if (ev instanceof Map<?, ?> ref && ref.get("chunk_id") != null) {
-                            try {
-                                ids.add(UUID.fromString(ref.get("chunk_id").toString()));
-                            } catch (IllegalArgumentException x) {
-                                problems.add("evidence chunk_id is not a UUID: " + ref.get("chunk_id"));
-                            }
-                        }
-                    }
+                if (c instanceof Map<?, ?> claim) {
+                    addRefs(claim.get("evidence"), ids, problems);
+                }
+            }
+        }
+        if (output.get("gaps") instanceof List<?> gaps) {
+            for (Object g : gaps) {
+                if (g instanceof Map<?, ?> gap) {
+                    addRefs(gap.get("supporting"), ids, problems);
+                    addRefs(gap.get("counter_evidence"), ids, problems);
                 }
             }
         }
         return ids;
+    }
+
+    private static void addRefs(Object refs, Set<UUID> ids, List<String> problems) {
+        if (refs instanceof List<?> list) {
+            for (Object ev : list) {
+                if (ev instanceof Map<?, ?> ref && ref.get("chunk_id") != null) {
+                    try {
+                        ids.add(UUID.fromString(ref.get("chunk_id").toString()));
+                    } catch (IllegalArgumentException x) {
+                        problems.add("evidence chunk_id is not a UUID: " + ref.get("chunk_id"));
+                    }
+                }
+            }
+        }
     }
 
     // ---- helpers ----------------------------------------------------------------------------------------------

@@ -90,6 +90,36 @@ class BaseAgent(ABC):
         """Merges the per-document records into the synthesised output."""
         return output, []
 
+    # ---- context and tools ---------------------------------------------------------------------------------------
+
+    def adjust_context(self, context: dict | None, data: BaseModel) -> tuple[dict | None, list[str]]:
+        """Changes the Core's project context before assembly (e.g. leaves approved findings out) and returns
+        limitations to state. Default: unchanged."""
+        return context, []
+
+    def tool_limits(self, data: BaseModel) -> dict[str, int]:
+        """The tools offered for this input (a subset of the manifest's). Default: all of them."""
+        return dict(self.config.tools)
+
+    # ---- after validation: counter-evidence and final consistency (engine check node) ---------------------------
+
+    def counter_searches(self, output: AgentOutput, data: BaseModel) -> list[tuple[int, RetrievalRequest, str]]:
+        """Searches for evidence against parts of the output: ``(item index, search, statement to judge)``."""
+        return []
+
+    def counter_exclude(self, output: AgentOutput, index: int) -> set[str]:
+        """Chunk ids not to judge as counter-evidence for item ``index`` (e.g. its own supporting quotes)."""
+        return set()
+
+    def apply_counter(self, output: AgentOutput, found: dict[int, list[tuple[Passage, str]]]
+                      ) -> tuple[AgentOutput, list[str]]:
+        """Applies the judge's verdicts (SUPPORTS, PARTIAL, CONTRADICTS, NOT_ADDRESSED) on each item's passages."""
+        return output, []
+
+    def after_check(self, output: AgentOutput, data: BaseModel) -> tuple[AgentOutput, list[str]]:
+        """Last deterministic pass after the evidence check changed claim types."""
+        return output, []
+
     def verify_tools(self, output: AgentOutput, tool_records: list[dict], data: BaseModel
                      ) -> tuple[AgentOutput, list[str]]:
         """Checks the output against what the tools actually returned in this run. ``tool_records`` holds one

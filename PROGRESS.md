@@ -21,7 +21,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U11 | Knowledge Hub | DONE |
 | U12 | Research Discovery agent | DONE |
 | U13 | Literature Review agent | DONE |
-| U14 | Research Gap agent and handoffs | TODO |
+| U14 | Research Gap agent and handoffs | DONE |
 | U15 | Frontend foundation | TODO |
 | U16 | Frontend workspace | TODO |
 | U17 | Frontend knowledge and results | TODO |
@@ -30,8 +30,8 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 202 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 164 passed (`cd backend/agent-runtime && uv run pytest`);
+**Test suites (2026-12-08, Docker available):** Java 211 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 197 passed (`cd backend/agent-runtime && uv run pytest`);
 `uv run lint-imports`: 3 contracts kept.
 
 ## U00: Environment and repository bootstrap
@@ -894,6 +894,76 @@ scripts/run-api.sh; scripts/run-runtime.sh; scripts/run-worker.sh; scripts/run-i
 
 **Next unit**: U14, Research Gap agent and handoffs.
 
+## U14: Research Gap agent and handoffs
+
+**Built** (blueprint Ch.12.5, Ch.12.12, Ch.14.3, Ch.20.8, Ch.23.6, Workflows D and E of Ch.27)
+- Research Gap agent (`agents/research_gap.py`, registered in `bootstrap.py`):
+  - Retrieval: one fused search of up to 30 passages for the focus question plus "limitations", "future work",
+    "discussion" and "inconsistent results" (Ch.23.6), optionally narrowed to `document_ids`.
+  - Context: approved findings are used unless `use_approved_findings` is false, and the output says so either
+    way when they are missing or switched off (Workflow D: "warns and may proceed on documents") (A80).
+  - Tools: `academic_search` and `citation_lookup` are offered only when `run_external_search` is set (A81).
+  - The governing rule, enforced by the platform: a gap stays EVIDENCE_BACKED only with at least one located quote,
+    or for an INCONSISTENCY with located quotes from two documents; otherwise it becomes SPECULATIVE. Unlocatable
+    quotes are removed.
+  - Coverage is written by the platform: "Not found among the N sources examined." plus whether an external search
+    was run; `sources_examined` is the number of distinct documents the run saw. The model's own coverage text is
+    kept only as an extra remark, and dropped when it makes an absolute claim (D62, A83).
+  - Counter-evidence (D63): after validation, the engine runs one search per gap, judges up to 3 new passages per gap
+    with the evidence judge, and a passage that CONTRADICTS the gap is added to `counter_evidence` and makes the
+    gap SPECULATIVE. Without a checker the step is skipped with a note.
+  - Every gap is also a claim, so it becomes a reviewable finding (D61): EVIDENCE_BACKED as INTERPRETATION with its
+    quotes, SPECULATIVE as HYPOTHESIS; after the evidence check the two are kept in step (A82).
+- Engine hooks (`BaseAgent`, all optional): `adjust_context`, `tool_limits`, `counter_searches`, `counter_exclude`,
+  `apply_counter`, `after_check`. The fake provider produces one EVIDENCE_BACKED gap (quoting a passage that
+  states a limitation), one SPECULATIVE gap, and a `paper.search` handoff with one field the target rejects.
+- Handoffs in the Core (`execution` module, `handoff_requests`):
+  - A completed run's `handoffs` are proposed in the result transaction: at most 3, reason trimmed to 500
+    characters, capability mapped to the first enabled agent (by id) that offers it, never the proposing agent
+    (D66); the proposed input keeps only fields the target schema accepts (A76). A capability nobody offers is
+    stored without a suggestion. Each proposal emits `handoff.proposed`; the status event carries `handoffCount`.
+  - `GET /api/v1/projects/{projectId}/handoffs?status&sourceExecutionId&cursor&limit` (Viewer);
+    `POST .../handoffs/{handoffId}/accept` (Editor, Idempotency-Key, body `{conversationId, input?, agentId?}`,
+    202 with the new execution; D64) goes through the normal start path with all its checks; a 429 leaves the
+    proposal open; the same key again returns the same execution (A79); `POST .../decline` returns 204. A decided
+    or expired proposal answers 409 `HANDOFF_CLOSED`; no agent to run answers 422 `NO_SUGGESTED_AGENT`. Decisions
+    are audited (`handoff.accept`, `handoff.decline`).
+  - An hourly sweep marks proposals older than 14 days EXPIRED (A78).
+  - The Core also checks that chunk ids cited by gaps belong to the project (D67), and the rendered Markdown has a
+    "Research gaps" section (label, type, quote counts, coverage, direction).
+- `scripts/smoke-research-gap.py` (Workflows D and E).
+
+**Tests**: Java 211 (was 207): handoff flow (mapping, field filter, unknown capability, limit of 3, trimmed reason,
+events, viewer and outsider, accept through the start path with replay, closed, quota 429 keeps it open, no
+suggested agent 422, decline, expiry, bad status filter), an edited input rejected by the start path, the error-path
+parser, the gaps Markdown, and the handoff routes in the project isolation table. Python 197 (was 188): retrieval
+queries, findings switch, external tools, the evidence rule (unlocatable quote, one-document inconsistency),
+platform coverage and absolute wording, gaps as claims, an end-to-end fake run with counter searches, a
+contradicting passage that makes gaps SPECULATIVE, the skipped counter search without a checker, and
+registration. 3 import contracts kept.
+
+**Verified live** (Compose stack, API, runtime, agent worker, ingestion worker; fake LLM, embeddings and scholarly
+sources): `smoke-research-gap.py` passed 27/27 in 19 s: two papers ingested; a review run and 3 findings approved;
+the gap run completed with one EVIDENCE_BACKED gap quoting a stated limitation and one SPECULATIVE gap, 2 sources
+examined, the platform's coverage sentence, the approved findings in its context, 2 judge calls (counter-evidence,
+then evidence), both gaps stored as findings (INTERPRETATION, HYPOTHESIS) and a "Research gaps" export section; one
+`handoff.proposed` event; the proposal mapped to `research-discovery` with `{query, from_year: 2021}` (the unknown
+field dropped); accepted (202), replayed with the same key (same execution), 409 `HANDOFF_CLOSED` afterwards; the
+discovery run completed with that input and 7 CANDIDATE sources; a second gap run with findings switched off said
+so, and its proposal was declined (204). All eight earlier smokes also pass.
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh; scripts/run-runtime.sh; scripts/run-worker.sh; scripts/run-ingestion-worker.sh
+scripts/publish-catalog.sh --activate
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-research-gap.py)
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
+**Next unit**: U15, Frontend foundation.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -957,6 +1027,13 @@ scripts/run-api.sh; scripts/run-runtime.sh; scripts/run-worker.sh; scripts/run-i
 | D58 | U13 | `pdf_reader` page text marks each stored passage with `[[chunk:<id>]]`, and passages returned by tools during a run become citable evidence | The catalog's `PageText` has no chunk ids; without them nothing read through a tool could be cited (Ch.24.1) |
 | D59 | U13 | The engine gains an optional per-document phase (`record_model`, retrieval plan, `extract` node, checkpoint per batch of 4); the per-document `PaperRecord` is internal to the runtime and the output schema is unchanged | Ch.12.4 "runs per document first, then synthesises" and Ch.23.6 per-document retrieval; one call over all documents would not fit 30 papers in the context budget |
 | D60 | U13 | A matrix cell without a cited passage of its own document, or with a number missing from its cited passages, is set to "not reported" by the platform | Enforces Ch.12.4 ("not reported rather than inferring"; "numerical results must quote the table or sentence") whatever the model does, like D55 |
+| D61 | U14 | Each gap is also emitted as a claim (`Research gap: <title>. <description>`; EVIDENCE_BACKED → INTERPRETATION with its quotes, SPECULATIVE → HYPOTHESIS) | Gaps then go through the same evidence check and finding review as every other claim (Ch.15); the output schema is unchanged |
+| D62 | U14 | `sources_examined` and the coverage sentence are set by the platform; the model's coverage text is kept only as an extra remark without its own count and without absolute wording | Ch.12.5 "bounded wording, always" cannot depend on the model's arithmetic or phrasing |
+| D63 | U14 | The counter-evidence search is run by the platform after validation (one search per gap, up to 3 new passages, judged by the evidence judge); only CONTRADICTS counts and makes the gap SPECULATIVE | Ch.23.6 "search deliberately for counter-evidence" as a guaranteed step rather than a hope that the model searches |
+| D64 | U14 | The accept body also takes an optional `agentId` (required when no agent was suggested, else 422 `NO_SUGGESTED_AGENT`); `input` is optional and replaces the proposed input | Ch.20.8 shows `{conversationId, input}`; Workflow E stores proposals without a suggestion, which otherwise could never be accepted |
+| D65 | U14 | Handoff list items also carry `sourceExecutionId`, `sourceAgentId`, `neededCapability`, `reasonIsAgentGenerated`, `status`, `targetExecutionId`, `createdAt`, `expiresAt`; filters `status` and `sourceExecutionId`, cursor paging | Ch.14.3 "shown as agent-generated", 14-day expiry and the results view need them |
+| D66 | U14 | A proposal is never mapped back to the agent that made it; among several agents the first by id is suggested | Blueprint does not say which agent to pick; deterministic and testable |
+| D67 | U14 | The Core checks that chunk ids cited in gaps (supporting and counter-evidence) belong to the project, like claim evidence | Same tenant rule as Ch.24.1 for every cited chunk |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -1037,6 +1114,14 @@ scripts/run-api.sh; scripts/run-runtime.sh; scripts/run-worker.sh; scripts/run-i
 | A73 | U13 | "not reported", "not stated", "n/a", "none reported" and empty values count as not reported; dimensions are matched ignoring case; a dimension the record leaves out becomes "not reported". |
 | A74 | U13 | Document reads: at most 200 chunks and 10 pages per call; `pdf_reader` returns at most 40,000 characters; `pdf_table_extractor` without a page returns every table of the document. |
 | A75 | U13 | Eval rules: a gold cell is either `not_reported` or a list of terms the value must contain; a document without a matrix row counts all its cells wrong; support precision leaves UNCHECKED verdicts out. |
+| A76 | U14 | Proposed input: fields the target's schema does not declare are dropped, then every top-level field a validation error names, up to 5 passes; errors at the root (a missing required field) stay, because the start path validates again when the user accepts. |
+| A77 | U14 | Proposals beyond the third are ignored; a proposal with an empty capability or one over 100 characters is skipped; a reason over 500 characters is cut with "…". |
+| A78 | U14 | Expiry runs hourly; a proposal past 14 days answers 409 `HANDOFF_CLOSED` even before the sweep marks it EXPIRED. |
+| A79 | U14 | Accepting again with the Idempotency-Key that accepted it returns the same execution (202); another key returns 409. A refused start (429, 400, 409) rolls back, so the proposal stays PROPOSED. |
+| A80 | U14 | `use_approved_findings=false` removes approved findings from the context and says so in the limitations; with `true` and none approved, the limitations say the gaps come from the documents alone. |
+| A81 | U14 | `run_external_search=false` removes `academic_search` and `citation_lookup` from the tools offered; `external_search_run` is true only when `academic_search` returned OK during the run. |
+| A82 | U14 | After the evidence check, a gap whose claim became UNVERIFIED (its quote contradicts it) becomes SPECULATIVE, and a SPECULATIVE gap's claim becomes HYPOTHESIS. |
+| A83 | U14 | Absolute wording is detected by an English pattern list ("nobody", "no one", "never been", "no prior work", "first to", "has not been studied", ...). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -1050,6 +1135,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Who writes the rolling conversation summary is unspecified | Decided in U11 (D42) |
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | Done in U12 (D54, D50) |
 | Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | Claims: decided in U11 (D40); Discovery: done in U12 |
+| A handoff whose capability no enabled agent offers cannot be accepted with the Ch.20.8 body | Decided in U14 (D64) |
 | A merge proposal (`duplicate_of_id`) has no route to confirm or dismiss it (Ch.24.5 "the user confirms") | U15 (sources view) |
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
@@ -1081,6 +1167,11 @@ Found during the first full read (details in the analysis of 2026-12-07):
   built from your own papers and run with a real model (Ch.12.4).
 - A 30-document review makes 31 model calls; with large papers it can approach the 250,000-token budget of the
   manifest.
+
+- The fake evidence judge never answers CONTRADICTS, so with `LLM_PROVIDER=fake` gaps never get counter-evidence;
+  that path is covered by unit tests with a scripted judge only.
+- The absolute-wording check is a pattern list for English (A83); other phrasings pass through as an extra
+  coverage remark, after the platform's bounded sentence.
 
 - VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
   "Unresolved compilation problems", run `mvn clean test`.

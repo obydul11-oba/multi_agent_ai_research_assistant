@@ -21,6 +21,11 @@ U13: an agent with a ``record_model`` works per document first (Ch.12.4, Ch.23.6
 retrieval plan (searches within each document), then an ``extract`` node reads the documents a few at a time, one
 call per document, checkpointing after each batch so a retry does not read them again; the synthesis call then sees
 the checked records. Passages returned by tools during the run become citable evidence too.
+
+U14: an agent may adjust the project context (``adjust_context``) and narrow its tools for an input
+(``tool_limits``). With an ``EvidenceChecker``, the ``check`` node first searches for counter-evidence to parts of the
+output (``counter_searches``: one search per item, at most three new passages each, judged by the same judge), lets
+the agent apply the verdicts (``apply_counter``), then runs the evidence check and a last pass (``after_check``).
 """
 import asyncio
 from datetime import UTC, datetime
@@ -47,6 +52,8 @@ from agent_runtime.tools.registry import ToolGateway, ToolRegistry
 
 #: Documents read concurrently by one ``extract`` step (each step is one checkpoint).
 EXTRACT_BATCH = 4
+#: Passages judged per item when searching for counter-evidence.
+COUNTER_PER_ITEM = 3
 
 ASK_USER = {"name": "ask_user", "description": "Ask the researcher one blocking question.",
             "parameters": {"type": "object", "properties": {"question": {"type": "string"}},
@@ -120,13 +127,13 @@ class ExecutionEngine:
                 found = await self.core.search_knowledge(spec, agent.retrieval_queries(data))
             if not found and agent.needs_passages:
                 raise AgentError(ErrorClass.INPUT, "NO_CONTEXT", "no readable passages found")
-            context = await self.core.project_context(spec)
+            context, extra = agent.adjust_context(await self.core.project_context(spec), data)
             summary, through = await self._summary(spec, context)
             lexical = getattr(self.core, "lexical_only", False)
             if agent.record_model is None:
                 ctx = assemble(context, found, summary, through, lexical)
                 return {"passages": [p.model_dump() for p in ctx.passages], "manifest": ctx.manifest,
-                        "limitations": ctx.limitations,
+                        "limitations": ctx.limitations + extra,
                         "messages": agent.build_messages(data, ctx.passages, ctx.block())}
             # Per document: the project knowledge goes to the synthesis call only; passages stay grouped.
             ctx = assemble(context, [], summary, through, lexical)
@@ -138,7 +145,7 @@ class ExecutionEngine:
                      for d in (context or {}).get("omittedDocuments", [])}
             names |= {d: ps[0]["title"] for d, ps in doc_passages.items() if ps}
             return {"passages": [p for ps in doc_passages.values() for p in ps], "manifest": ctx.manifest,
-                    "limitations": ctx.limitations, "knowledge": ctx.block(), "doc_passages": doc_passages,
+                    "limitations": ctx.limitations + extra, "knowledge": ctx.block(), "doc_passages": doc_passages,
                     "records": {}, "missing": [], "names": names}
 
         async def extract(state: State) -> State:
@@ -173,7 +180,7 @@ class ExecutionEngine:
         async def model(state: State) -> State:
             await self._guard(spec, state.get("tokens", 0))
             await self.core.emit(spec, "stage", {"name": "reasoning"})
-            gateway = ToolGateway(self.tools, cfg.tools, spec, state.get("tool_used", {}), self.tool_log)
+            gateway = ToolGateway(self.tools, agent.tool_limits(data), spec, state.get("tool_used", {}), self.tool_log)
             offer = state.get("tool_rounds", 0) < cfg.execution.max_tool_rounds
             started = time.monotonic()
             reply = await self.llm.complete(
@@ -196,7 +203,7 @@ class ExecutionEngine:
                     "tokens": state.get("tokens", 0) + reply.input_tokens + reply.output_tokens}
 
         async def run_tools(state: State) -> State:
-            gateway = ToolGateway(self.tools, cfg.tools, spec, state.get("tool_used", {}), self.tool_log)
+            gateway = ToolGateway(self.tools, agent.tool_limits(data), spec, state.get("tool_used", {}), self.tool_log)
             messages = list(state["messages"])
             records = list(state.get("tool_records", []))
             passages = list(state.get("passages", []))
@@ -252,6 +259,8 @@ class ExecutionEngine:
             extra = [x for x in state.get("limitations", []) if x not in checked.limitations]
             if extra:
                 checked = checked.model_copy(update={"limitations": checked.limitations + extra})
+            if self.checker is None and agent.counter_searches(checked, data):
+                notes.append("counter-evidence search skipped: no evidence checker is configured")
             return {"output": checked.model_dump(mode="json"), "notes": notes}
 
         async def check(state: State) -> State:
@@ -260,9 +269,14 @@ class ExecutionEngine:
             output, notes = state["output"], list(state.get("notes", []))
             if self.checker is not None:
                 parsed = agent.output_model.model_validate(output)
+                searches = agent.counter_searches(parsed, data)
+                if searches:
+                    parsed, more = await self._counter(agent, spec, parsed, searches)
+                    notes += more
                 checked, checks, more = await self.checker.check(parsed, spec.execution_id, spec.attempt_no)
+                checked, last = agent.after_check(checked, data)
                 output, out["evidence_checks"] = checked.model_dump(mode="json"), checks
-                notes += more
+                notes += more + last
             if self.sources is not None and output.get("candidates"):
                 out["source_checks"] = await self.sources.check(output["candidates"])
             return {**out, "output": output, "notes": notes}
@@ -297,6 +311,33 @@ class ExecutionEngine:
             return await run(spec, plan)
         queries = list(dict.fromkeys(q for r in plan for q in r.queries))[:5]
         return await self.core.search_knowledge(spec, queries), []
+
+    async def _counter(self, agent: BaseAgent, spec: ExecutionSpec, output, searches: list
+                       ) -> tuple[Any, list[str]]:
+        """Searches for evidence against each item and has the judge read it (Ch.23.6 "search deliberately for
+        counter-evidence"). Failures leave the output as it was, with a note: verification never fails a run."""
+        try:
+            results = await asyncio.gather(*(self._search_plan(spec, [req]) for _, req, _ in searches))
+        except Exception:
+            log.warning("counter-evidence search failed for %s", spec.execution_id, exc_info=True)
+            return output, ["counter-evidence search unavailable; items left as they were"]
+        items, picked = [], {}
+        for (i, _, statement), (found, _) in zip(searches, results, strict=True):
+            skip = agent.counter_exclude(output, i)
+            for j, p in enumerate([p for p in found if p.chunk_id not in skip][:COUNTER_PER_ITEM]):
+                items.append({"claim_index": i, "evidence_index": j, "statement": statement, "quote": p.text[:600]})
+                picked[(i, j)] = p
+        if not items:
+            return output, []
+        try:
+            judged = await self.checker.judge(items, spec.execution_id, spec.attempt_no)
+        except Exception:
+            log.warning("counter-evidence judge failed for %s", spec.execution_id, exc_info=True)
+            return output, ["counter-evidence check unavailable; items left as they were"]
+        found_by_item: dict[int, list[tuple[Passage, str]]] = {}
+        for (i, j), p in picked.items():
+            found_by_item.setdefault(i, []).append((p, judged.get((i, j), "UNCHECKED")))
+        return agent.apply_counter(output, found_by_item)
 
     async def _read_document(self, agent: BaseAgent, spec: ExecutionSpec, data, document_id: str,
                              raw: list[dict]) -> tuple[dict | None, int, list[str]]:

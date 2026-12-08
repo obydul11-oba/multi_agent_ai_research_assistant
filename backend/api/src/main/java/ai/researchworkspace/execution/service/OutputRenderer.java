@@ -60,6 +60,24 @@ final class OutputRenderer {
                 }
             }
         }
+        if (payload.get("gaps") instanceof List<?> gaps && !gaps.isEmpty()) {
+            md.append("\n## Research gaps\n\n");
+            for (Object o : gaps) {
+                if (o instanceof Map<?, ?> g) {
+                    int n = g.get("supporting") instanceof List<?> sup ? sup.size() : 0;
+                    int c = g.get("counter_evidence") instanceof List<?> ce ? ce.size() : 0;
+                    md.append("- **").append(text(g.get("title"))).append("** (")
+                            .append(text(g.get("label"))).append(", ").append(text(g.get("gap_type"))).append(")")
+                            .append(n > 0 ? " _(" + n + " supporting quote" + (n == 1 ? "" : "s") + ")_" : "")
+                            .append(c > 0 ? " _(" + c + " counter-evidence)_" : "").append("\n  ")
+                            .append(text(g.get("description"))).append("\n  _").append(text(g.get("coverage")))
+                            .append("_\n");
+                    if (g.get("suggested_direction") instanceof String dir && !dir.isBlank()) {
+                        md.append("  Suggested direction: ").append(dir).append("\n");
+                    }
+                }
+            }
+        }
         if (payload.get("claims") instanceof List<?> claims && !claims.isEmpty()) {
             md.append("\n## Claims\n\n");
             for (Object o : claims) {

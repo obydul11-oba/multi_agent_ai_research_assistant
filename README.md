@@ -104,6 +104,12 @@ without duplicates. By default the scholarly sources are fake (`SCHOLARLY_PROVID
 `SCHOLARLY_PROVIDER=live` in `.env` to search OpenAlex and Crossref (see `docs/KEYS.md` for the optional
 `OPENALEX_API_KEY` and `CROSSREF_MAILTO`).
 
+Find research gaps and follow a handoff (Workflows D and E): with all four processes running and the catalog
+activated, `(cd backend/agent-runtime && uv run python ../../scripts/smoke-research-gap.py)` reviews two papers,
+approves findings, runs Research Gap (evidence-backed and speculative gaps with bounded coverage), then accepts its
+proposal to search for papers: the Core maps it to Research Discovery, keeps only valid input fields and starts it
+through the normal path. Proposals are listed at `GET /api/v1/projects/{id}/handoffs` and expire after 14 days.
+
 Start the Python agent runtime (internal only, port 8000):
 
 ```bash

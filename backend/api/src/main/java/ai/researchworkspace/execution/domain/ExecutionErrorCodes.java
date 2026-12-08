@@ -13,6 +13,10 @@ public final class ExecutionErrorCodes {
     public static final String NOT_WAITING = "NOT_WAITING";
     public static final String NOT_COMPLETED = "NOT_COMPLETED";
     public static final String NOT_RESUMABLE = "NOT_RESUMABLE";
+    /** A handoff that is no longer PROPOSED (accepted, declined or expired; Ch.20.8). */
+    public static final String HANDOFF_CLOSED = "HANDOFF_CLOSED";
+    /** A handoff whose capability no enabled agent offers, accepted without naming an agent (Ch.27.5). */
+    public static final String NO_SUGGESTED_AGENT = "NO_SUGGESTED_AGENT";
     public static final String TOO_MANY_STREAMS = "TOO_MANY_STREAMS";
     public static final String INPUT_INVALID = "INPUT_INVALID";
     // Worker callbacks

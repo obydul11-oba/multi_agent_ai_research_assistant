@@ -96,7 +96,11 @@ class ProjectIsolationIntegrationTest {
             new Route(HttpMethod.PATCH, "/api/v1/projects/{projectId}/sources/{sourceId}",
                     "{\"inclusion\":\"EXCLUDED\"}"),
             new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/knowledge/search",
-                    "{\"query\":\"canary-7f3a\"}"));
+                    "{\"query\":\"canary-7f3a\"}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/handoffs", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/handoffs/{handoffId}/accept",
+                    "{\"conversationId\":\"{conversationId}\"}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/handoffs/{handoffId}/decline", null));
 
     /**
      * Id-bearing routes that are not tenant data, so the two-user check does not apply. Each needs a reason.
@@ -121,6 +125,7 @@ class ProjectIsolationIntegrationTest {
     String documentId;
     String findingId;
     String sourceId;
+    String handoffId;
     @Autowired ai.researchworkspace.agent.service.AgentCatalogService catalog;
 
     @BeforeEach
@@ -171,6 +176,13 @@ class ProjectIsolationIntegrationTest {
                 INSERT INTO project_sources (project_id, source_type, title, title_fingerprint)
                 VALUES (cast(:p AS uuid), 'PAPER', 'canary-7f3a source', 'canary') RETURNING id::text
                 """).param("p", projectId).query(String.class).single();
+        // A handoff proposed by the execution (Ch.20.8).
+        handoffId = jdbc.sql("""
+                INSERT INTO handoff_requests (project_id, source_execution_id, needed_capability, reason,
+                    proposed_input)
+                VALUES (cast(:p AS uuid), cast(:e AS uuid), 'paper.search', 'canary-7f3a reason', '{}')
+                RETURNING id::text
+                """).param("p", projectId).param("e", executionId).query(String.class).single();
     }
 
     String create(SignedIn user, String name) throws Exception {
@@ -185,7 +197,7 @@ class ProjectIsolationIntegrationTest {
                 .replace("{conversationId}", conversationId).replace("{executionId}", executionId)
                 .replace("{requestId}", requestId).replace("{recommendationId}", recommendationId)
                 .replace("{documentId}", documentId).replace("{findingId}", findingId)
-                .replace("{sourceId}", sourceId);
+                .replace("{sourceId}", sourceId).replace("{handoffId}", handoffId);
     }
 
     void cancelSetUpExecution() throws Exception {
@@ -249,6 +261,8 @@ class ProjectIsolationIntegrationTest {
                 .param("i", findingId).query(String.class).single()).isEqualTo("PROPOSED0");
         assertThat(jdbc.sql("SELECT inclusion FROM project_sources WHERE id = cast(:i AS uuid)")
                 .param("i", sourceId).query(String.class).single()).isEqualTo("CANDIDATE");
+        assertThat(jdbc.sql("SELECT status FROM handoff_requests WHERE id = cast(:i AS uuid)")
+                .param("i", handoffId).query(String.class).single()).isEqualTo("PROPOSED");
         // The outsider's list does not contain it, and the canary appears nowhere in their responses.
         String list = mvc.perform(outsider.apply(get("/api/v1/projects"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
