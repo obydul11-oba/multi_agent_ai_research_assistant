@@ -1,0 +1,35 @@
+{
+  "description": "Reference values for statistical_compute (Ch.12.9 evaluation: computed numbers against references). Each expected value is checkable by hand or from a textbook table; 'source' says which.",
+  "files": {
+    "trial": "variety,yield\nA,4.1\nA,4.4\nA,3.9\nA,4.6\nA,4.2\nA,4.0\nA,4.5\nA,4.3\nB,5.0\nB,5.4\nB,4.8\nB,5.6\nB,5.1\nB,4.9\nB,5.3\nB,5.2\n",
+    "tea": "poured,guess\nmilk,milk\nmilk,milk\nmilk,milk\nmilk,tea\ntea,milk\ntea,tea\ntea,tea\ntea,tea\n",
+    "line": "x,y\n1,3\n2,5\n3,7\n4,9\n5,11\n",
+    "spread": "v\n2\n4\n4\n4\n5\n5\n7\n9\n"
+  },
+  "scenarios": [
+    {"id": "welch", "file": "trial", "function": "welch_t_test", "columns": ["yield", "variety"],
+     "expected": {"statistic": -7.12407, "mean_difference": -0.9125}, "tolerance": 1e-4,
+     "source": "by hand: variances 0.06 and 0.07125, SE = sqrt(0.06/8 + 0.07125/8) = 0.128087"},
+    {"id": "pooled", "function": "t_test_independent", "parameters": {"a": [1, 2, 3, 4], "b": [2, 3, 4, 5.5]},
+     "expected": {"statistic": -1.13993, "df": 6}, "tolerance": 1e-4,
+     "source": "by hand: pooled variance 1.947917, SE 0.98690, t = -1.125 / 0.98690"},
+    {"id": "anova-two-groups", "file": "trial", "function": "one_way_anova", "columns": ["yield", "variety"],
+     "expected": {"statistic": 50.7524}, "tolerance": 1e-3, "source": "F = t^2 for two groups with equal n (Welch t = pooled t here)"},
+    {"id": "tea", "file": "tea", "function": "fisher_exact", "columns": ["poured", "guess"],
+     "expected": {"p_value": 0.485714, "odds_ratio": 9}, "tolerance": 1e-5,
+     "source": "Fisher's lady tasting tea: 3 of 4 right, two-sided p = 34/70"},
+    {"id": "line", "file": "line", "function": "pearson_correlation", "columns": ["x", "y"],
+     "expected": {"r": 1}, "tolerance": 1e-9, "source": "y = 2x + 1 exactly"},
+    {"id": "slope", "file": "line", "function": "linear_regression", "columns": ["y", "x"],
+     "expected": {"r_squared": 1}, "coefficient": {"x": 2, "const": 1}, "tolerance": 1e-6, "source": "y = 2x + 1 exactly"},
+    {"id": "spread", "file": "spread", "function": "descriptive", "columns": ["v"],
+     "variable": {"mean": 5, "sd": 2.13809, "median": 4.5}, "tolerance": 1e-4,
+     "source": "classic example: population SD 2, sample SD sqrt(32/7)"},
+    {"id": "sample-size", "function": "sample_size_t_test", "parameters": {"effect_size": 0.5},
+     "expected": {"n_per_group": 64}, "tolerance": 0, "source": "Cohen (1988) table: d = 0.5, power 0.8, alpha 0.05"},
+    {"id": "power", "function": "power_t_test", "parameters": {"effect_size": 0.5, "n": 64},
+     "expected": {"power": 0.80}, "tolerance": 0.005, "source": "Cohen (1988) table"},
+    {"id": "holm", "function": "multiple_comparison_correction", "parameters": {"p_values": [0.01, 0.04, 0.03], "method": "holm"},
+     "expected": {"adjusted_p_values": [0.03, 0.06, 0.06]}, "tolerance": 1e-9, "source": "Holm step-down by hand"}
+  ]
+}

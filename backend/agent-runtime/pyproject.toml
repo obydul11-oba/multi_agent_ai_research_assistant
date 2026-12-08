@@ -17,6 +17,12 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "redis>=6",
     "pypdf>=6",
+    # U19 statistical_compute and data_visualization (D87): fixed functions on SciPy/statsmodels, Vega-Lite schema.
+    "numpy>=2",
+    "pandas>=2.2",
+    "scipy>=1.14",
+    "statsmodels>=0.14.4",
+    "jsonschema>=4.23",
 ]
 
 [project.optional-dependencies]

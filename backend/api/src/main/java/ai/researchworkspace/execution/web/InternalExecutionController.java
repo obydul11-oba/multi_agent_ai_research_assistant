@@ -207,6 +207,22 @@ class InternalExecutionController {
 
     record DocumentChunksResponse(UUID documentId, String title, List<PassageView> chunks) {}
 
+    record DataFileColumnInfo(String name, String type, int missing, int distinct) {}
+
+    /** The run's data file: its profile and the CSV text (UTF-8, BOM removed). */
+    record DataFileContentResponse(UUID dataFileId, String filename, int rowCount, String delimiter,
+                                   List<DataFileColumnInfo> columns, String text) {}
+
+    @GetMapping("/data-files/{dataFileId}")
+    DataFileContentResponse dataFile(@PathVariable UUID executionId, @PathVariable UUID dataFileId,
+                                     @RequestHeader(name = GRANT_HEADER, required = false) String grant) {
+        var c = worker.readDataFile(grant, executionId, dataFileId);
+        var f = c.file();
+        return new DataFileContentResponse(f.id(), f.filename(), f.rowCount(), String.valueOf(f.delimiter()),
+                f.columns().stream().map(x -> new DataFileColumnInfo(x.name(), x.type(), x.missing(), x.distinct()))
+                        .toList(), c.text());
+    }
+
     @GetMapping("/context")
     ContextResponse context(@PathVariable UUID executionId,
                             @RequestHeader(name = GRANT_HEADER, required = false) String grant) {

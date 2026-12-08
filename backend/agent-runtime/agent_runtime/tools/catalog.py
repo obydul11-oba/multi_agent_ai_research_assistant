@@ -235,11 +235,13 @@ class DatasetRecord(Strict):
     licence: str | None = None  # as stated by the repository, else null
     size: str | None = None
     modality: str | None = None
+    access_conditions: str | None = None  # e.g. open, restricted, embargoed, gated; as stated, else null
 
 
 class DatasetSearchOutput(Strict):
     datasets: list[DatasetRecord]
     repositories_queried: list[str]
+    repositories_failed: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------- statistical_compute
@@ -276,7 +278,7 @@ class DataVisualizationInput(Strict):
 
 class DataVisualizationOutput(Strict):
     valid: bool
-    spec: dict[str, Any]
+    spec: dict[str, Any]   # when valid: Vega-Lite with the data inlined by the platform
     errors: list[str] = Field(default_factory=list)
 
 
@@ -315,11 +317,16 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("reference_formatter", "Reference formatter", "Format references in APA, IEEE, BibTeX and others.",
              SideEffect.COMPUTE, ReferenceFormatterInput, ReferenceFormatterOutput, 5_000, 300, 4),
     ToolSpec("dataset_search", "Dataset search", "Search dataset repositories (DataCite, Zenodo, Hugging Face Hub).",
-             SideEffect.READ_EXTERNAL, DatasetSearchInput, DatasetSearchOutput, 20_000, 60, 7),
-    ToolSpec("statistical_compute", "Statistical compute", "Run a fixed, parameterised statistical function.",
-             SideEffect.COMPUTE, StatisticalComputeInput, StatisticalComputeOutput, 30_000, 120, 7),
-    ToolSpec("data_visualization", "Data visualisation", "Validate a declarative Vega-Lite chart specification.",
-             SideEffect.COMPUTE, DataVisualizationInput, DataVisualizationOutput, 10_000, 120, 7),
+             SideEffect.READ_EXTERNAL, DatasetSearchInput, DatasetSearchOutput, 20_000, 60, 7, version="1.1.0"),
+    ToolSpec("statistical_compute", "Statistical compute",
+             "Run a fixed, parameterised statistical function on columns of the run's data file, or on numbers in"
+             " parameters (a, b; p_values; effect_size, n, power, alpha). Columns: [value, group] for group"
+             " comparisons, [x, y] for paired data and correlations, [outcome, predictors...] for regressions.",
+             SideEffect.COMPUTE, StatisticalComputeInput, StatisticalComputeOutput, 30_000, 120, 7, version="1.1.0"),
+    ToolSpec("data_visualization", "Data visualisation",
+             "Validate a Vega-Lite chart (bar, line, point or boxplot; x, y and colour bound to columns of the data"
+             " file, optional aggregate) and fill in its data from the file.",
+             SideEffect.COMPUTE, DataVisualizationInput, DataVisualizationOutput, 10_000, 120, 7, version="1.1.0"),
 )
 
 TOOLS_BY_ID: dict[str, ToolSpec] = {t.id: t for t in TOOLS}

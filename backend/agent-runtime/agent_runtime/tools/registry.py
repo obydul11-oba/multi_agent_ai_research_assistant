@@ -106,6 +106,8 @@ class ToolGateway:
         except AgentError as exc:
             if exc.error_class == ErrorClass.POLICY:
                 raise
+            if exc.error_class == ErrorClass.INPUT:   # a call the model can correct: say what to change
+                return done("ERROR", error=exc.code, detail=str(exc)[:300])
             return done("ERROR", error=exc.code)
         except Exception:  # adapter bug or network failure
             return done("ERROR", error="tool failed")

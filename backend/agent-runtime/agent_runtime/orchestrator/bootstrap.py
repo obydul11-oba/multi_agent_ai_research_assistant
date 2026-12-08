@@ -5,11 +5,13 @@ a class are published to the catalog but cannot be executed by this runtime yet;
 AGENT_VERSION_UNAVAILABLE for them rather than guessing.
 """
 from agent_runtime.agents.base import BaseAgent
+from agent_runtime.agents.dataset_discovery import DatasetDiscoveryAgent
 from agent_runtime.agents.literature_review import LiteratureReviewAgent
 from agent_runtime.agents.methodology import MethodologyAgent
 from agent_runtime.agents.question_hypothesis import QuestionHypothesisAgent
 from agent_runtime.agents.research_discovery import ResearchDiscoveryAgent
 from agent_runtime.agents.research_gap import ResearchGapAgent
+from agent_runtime.agents.statistical_analysis import StatisticalAnalysisAgent
 from agent_runtime.catalog.manifests import load_manifests
 from agent_runtime.registry.agent_registry import AgentRegistry
 
@@ -20,6 +22,8 @@ AGENT_CLASSES: dict[str, type[BaseAgent]] = {
     "research-gap": ResearchGapAgent,
     "question-hypothesis": QuestionHypothesisAgent,
     "methodology": MethodologyAgent,
+    "dataset-discovery": DatasetDiscoveryAgent,
+    "statistical-analysis": StatisticalAnalysisAgent,
 }
 
 

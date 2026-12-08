@@ -15,7 +15,9 @@ from typing import Any
 import httpx
 
 from agent_runtime.core.service_token import mint
+from agent_runtime.errors import AgentError, ErrorClass
 from agent_runtime.schemas.common import ExecutionSpec, Passage
+from agent_runtime.schemas.data import DataFile
 
 ISSUER = "agent-runtime"
 GRANT_HEADER = "X-Execution-Grant"
@@ -161,6 +163,31 @@ class CoreClient:
         self._check(r)
         data = r.json()
         return data.get("title") or "", [Passage.model_validate(p) for p in data["chunks"]]
+
+    async def data_file(self, spec: ExecutionSpec, grant: str, data_file_id: str) -> DataFile:
+        """GET .../data-files/{id}: the run's data file, profile and text (statistical_compute,
+        data_visualization). Any other id is refused by the Core; the refusal goes back to the model."""
+        try:
+            data_file_id = str(uuid.UUID(data_file_id))
+        except ValueError:
+            raise AgentError(ErrorClass.INPUT, "DATA_FILE_UNAVAILABLE", "data_file_id is not a valid id") from None
+        r = await self._send("GET", f"/internal/v1/executions/{spec.execution_id}/data-files/{data_file_id}",
+                             grant=grant)
+        code = ""
+        if r.status_code in (403, 404, 409):
+            try:
+                code = r.json().get("code", "")
+            except ValueError:
+                pass
+        if r.status_code == 409 and code == "ATTEMPT_SUPERSEDED":
+            raise Superseded(f"data file read: attempt {spec.attempt_no} is no longer current")
+        if r.status_code in (403, 404, 409):
+            raise AgentError(ErrorClass.INPUT, "DATA_FILE_UNAVAILABLE",
+                             "use the data_file_id given in the task; that file is the only one this run can read")
+        self._check(r)
+        d = r.json()
+        return DataFile(data_file_id=d["dataFileId"], filename=d["filename"], row_count=d["rowCount"],
+                        delimiter=d["delimiter"], columns=d["columns"], text=d["text"])
 
     async def context(self, spec: ExecutionSpec, grant: str) -> dict:
         """GET .../context: project header, notes, approved findings and outputs, conversation (Ch.8.2)."""

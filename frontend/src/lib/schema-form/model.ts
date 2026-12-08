@@ -11,7 +11,8 @@
 export type JsonSchema = Record<string, unknown>;
 
 export type FieldKind =
-  | "text" | "number" | "boolean" | "enum" | "list" | "documents" | "document" | "object" | "objectList" | "json";
+  | "text" | "number" | "boolean" | "enum" | "list" | "documents" | "document" | "dataFile" | "object" | "objectList"
+  | "json";
 
 export interface Field {
   name: string;
@@ -42,6 +43,8 @@ export type FieldErrors = Record<string, string>;
 /** Fields given as document ids: the composer shows a picker of the project's usable documents. */
 const DOCUMENT_LISTS = new Set(["document_ids"]);
 const DOCUMENT_ONE = new Set(["document_id"]);
+/** A field given as a data file id (FR-18): the composer shows a picker of the project's ready CSV files. */
+const DATA_FILE = new Set(["data_file_id"]);
 
 /** A string longer than this gets a text area. */
 const MULTILINE_FROM = 500;
@@ -75,6 +78,7 @@ function field(name: string, raw: JsonSchema, required: boolean, root: JsonSchem
   }
   if (type === "string") {
     if (DOCUMENT_ONE.has(name)) return { ...base, kind: "document" };
+    if (DATA_FILE.has(name)) return { ...base, kind: "dataFile" };
     const maxLength = num(s.maxLength);
     return { ...base, kind: "text", minLength: num(s.minLength), maxLength,
              multiline: maxLength === undefined || maxLength > MULTILINE_FROM };
@@ -218,7 +222,8 @@ function convert(f: Field, value: FormValue | undefined, path: string, errors: F
       return t;
     }
     case "enum":
-    case "document": {
+    case "document":
+    case "dataFile": {
       const t = typeof value === "string" ? value : "";
       return t ? t : missing();
     }

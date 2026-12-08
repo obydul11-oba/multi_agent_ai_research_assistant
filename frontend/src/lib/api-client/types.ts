@@ -26,6 +26,7 @@ export type SearchHit = Schemas["SearchItem"];
 export type Note = Schemas["NoteResponse"];
 export type Handoff = Schemas["HandoffView"];
 export type Passage = Schemas["PassageView"];
+export type DataFileRow = Schemas["DataFileView"];
 
 /** Ch.11.1 execution states. */
 export type ExecutionStatus = "CREATED" | "QUEUED" | "RUNNING" | "WAITING_FOR_USER" | "COMPLETED" | "FAILED"

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useReadyDataFiles } from "@/features/data/api";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Alert } from "@/components/ui/Alert";
@@ -136,6 +137,7 @@ function InputForm({ projectId, handoff: h, agentId, agentName, schema, onCancel
   const [errors, setErrors] = useState<FieldErrors>({});
   const [key] = useState(() => crypto.randomUUID());
   const docs = useDocuments(projectId);
+  const dataFiles = useReadyDataFiles(projectId, fields.some((f) => f.kind === "dataFile"));
   const create = useCreateConversation(projectId);
   const accept = useAcceptHandoff(projectId);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -159,7 +161,7 @@ function InputForm({ projectId, handoff: h, agentId, agentName, schema, onCancel
       });
     }}>
       <p className="text-xs text-slate-600">The agent proposed this input. Check it before starting {agentName}.</p>
-      <SchemaForm fields={fields} values={values} onChange={setValues} errors={errors}
+      <SchemaForm fields={fields} values={values} onChange={setValues} errors={errors} dataFiles={dataFiles}
                   documents={(docs.data ?? []).filter((d) => USABLE.has(d.status ?? ""))
                     .map((d) => ({ documentId: d.documentId!, filename: d.filename ?? "", status: d.status ?? "" }))} />
       {error && <Alert tone="error" title="The follow-up was not started">{why(error)}</Alert>}

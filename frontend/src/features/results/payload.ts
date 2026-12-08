@@ -193,6 +193,62 @@ export function methodology(p: Record<string, unknown>): Methodology {
   };
 }
 
+// ---- dataset discovery (Ch.12.8) ---------------------------------------------------------------------------------
+
+export interface Dataset {
+  name: string; repository: string; identifier: string; url?: string; size: string; modality: string;
+  licence: string; access: string; suitability?: string; unknown: string[]; constraintNotes: string[];
+}
+
+export function datasets(p: Record<string, unknown>): Dataset[] {
+  return arr(p.datasets, (x) => {
+    const o = obj(x);
+    const name = str(o?.name);
+    if (!o || !name) return null;
+    return { name, repository: str(o.repository) ?? "", identifier: str(o.identifier) ?? "", url: str(o.url),
+             size: str(o.size) ?? "UNKNOWN", modality: str(o.modality) ?? "UNKNOWN",
+             licence: str(o.licence) ?? "UNKNOWN", access: str(o.access_conditions) ?? "UNKNOWN",
+             suitability: str(o.suitability), unknown: strings(o, "unknown_fields"),
+             constraintNotes: strings(o, "constraint_notes") };
+  });
+}
+
+// ---- statistical analysis (Ch.12.9) -----------------------------------------------------------------------------
+
+export interface Assumption { assumption: string; status: string; evidence?: string }
+export interface ComputedResult {
+  function: string; callId: string; parameters: Record<string, unknown>; result: Record<string, unknown>;
+  warnings: string[];
+}
+export interface Statistics {
+  test?: string; rationale?: string; assumptions: Assumption[]; alternatives: string[];
+  results: ComputedResult[]; interpretation?: string; multipleComparisons?: string;
+  chart: Record<string, unknown> | null;
+}
+
+export function statistics(p: Record<string, unknown>): Statistics {
+  const rec = obj(p.test_recommendation);
+  return {
+    test: str(rec?.test), rationale: str(rec?.rationale),
+    assumptions: arr(rec?.assumptions, (x) => {
+      const o = obj(x);
+      const a = str(o?.assumption);
+      return a ? { assumption: a, status: str(o?.status) ?? "UNCHECKED", evidence: str(o?.evidence) } : null;
+    }),
+    alternatives: rec ? strings(rec, "alternatives") : [],
+    results: arr(p.computed_results, (x) => {
+      const o = obj(x);
+      const fn = str(o?.function);
+      return o && fn ? { function: fn, callId: str(o.tool_call_id) ?? "", parameters: obj(o.parameters) ?? {},
+                         result: obj(o.result) ?? {}, warnings: strings(o, "warnings") } : null;
+    }),
+    interpretation: str(p.interpretation),
+    multipleComparisons: str(p.multiple_comparisons_note),
+    chart: obj(p.chart_spec) ?? null,
+  };
+}
+
 /** Output formats this viewer has a dedicated view for; anything else falls back to the stored Markdown. */
 export const KNOWN_SCHEMAS = new Set(["literature-review/1", "research-gap/1", "research-discovery/1",
-                                      "question-hypothesis/1", "methodology/1"]);
+                                      "question-hypothesis/1", "methodology/1", "dataset-discovery/1",
+                                      "statistical-analysis/1"]);

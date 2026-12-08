@@ -34,6 +34,13 @@
           "title": "Access Conditions",
           "type": "string"
         },
+        "constraint_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Constraint Notes",
+          "type": "array"
+        },
         "identifier": {
           "title": "Identifier",
           "type": "string"

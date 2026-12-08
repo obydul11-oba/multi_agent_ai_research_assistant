@@ -579,6 +579,119 @@ paths:
           description: OK
       tags:
       - conversation-controller
+  /api/v1/projects/{projectId}/data-files:
+    get:
+      operationId: dataFile_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataFileListResponse"
+          description: OK
+      tags:
+      - data-file-controller
+    post:
+      operationId: dataFile_register
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DataFileUploadRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataFileRegisterResponse"
+          description: OK
+      tags:
+      - data-file-controller
+  /api/v1/projects/{projectId}/data-files/{dataFileId}:
+    delete:
+      operationId: dataFile_delete
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: dataFileId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - data-file-controller
+    get:
+      operationId: dataFile_get
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: dataFileId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataFileView"
+          description: OK
+      tags:
+      - data-file-controller
+  /api/v1/projects/{projectId}/data-files/{dataFileId}/complete:
+    post:
+      operationId: dataFile_complete
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: dataFileId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataFileView"
+          description: OK
+      tags:
+      - data-file-controller
   /api/v1/projects/{projectId}/documents:
     get:
       operationId: document_list
@@ -1763,6 +1876,83 @@ components:
         seq:
           type: integer
           format: int64
+    DataFileColumnView:
+      type: object
+      properties:
+        distinct:
+          type: integer
+          format: int32
+        missing:
+          type: integer
+          format: int32
+        name:
+          type: string
+        type:
+          type: string
+    DataFileListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DataFileView"
+    DataFileRegisterResponse:
+      type: object
+      properties:
+        dataFile:
+          $ref: "#/components/schemas/DataFileView"
+        upload:
+          $ref: "#/components/schemas/DataFileUploadUrl"
+    DataFileUploadRequest:
+      type: object
+      properties:
+        filename:
+          type: string
+        mimeType:
+          type: string
+        sha256:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+    DataFileUploadUrl:
+      type: object
+      properties:
+        expiresInSeconds:
+          type: integer
+          format: int64
+        method:
+          type: string
+        url:
+          type: string
+    DataFileView:
+      type: object
+      properties:
+        columns:
+          type: array
+          items:
+            $ref: "#/components/schemas/DataFileColumnView"
+        completedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        dataFileId:
+          type: string
+          format: uuid
+        failureReason:
+          type: string
+        filename:
+          type: string
+        rowCount:
+          type: integer
+          format: int32
+        sizeBytes:
+          type: integer
+          format: int64
+        status:
+          type: string
     DeleteProjectRequest:
       type: object
       properties:

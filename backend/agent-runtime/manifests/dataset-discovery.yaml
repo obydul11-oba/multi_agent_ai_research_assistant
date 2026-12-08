@@ -1,6 +1,6 @@
 # Dataset Discovery Agent (blueprint Ch.12.8). Phase 7.
 id: dataset-discovery
-version: 1.0.0
+version: 1.1.0
 name: Dataset Discovery Agent
 description: Finds datasets and compares their suitability, licence and access.
 role: Data curator.
@@ -9,6 +9,7 @@ instructions: |
   Copy the licence, size and access conditions from the repository record; if the record does not state
   them, write UNKNOWN and list the field in unknown_fields. Never infer a licence.
   Do not interpret licence terms as legal advice, and do not download data.
+  List only datasets that a dataset_search call returned, with repository and identifier copied exactly.
 capabilities: [dataset.search, dataset.evaluate]
 taskTypes: [FIND_DATASETS, EVALUATE_DATASETS]
 tools:  # tool id -> maximum calls per execution

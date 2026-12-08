@@ -1,5 +1,5 @@
 import type { Passage } from "@/lib/api-client/types";
-import { FLAG_TEXT, hypotheses, methodology, researchQuestions, type Payload } from "./payload";
+import { datasets, FLAG_TEXT, hypotheses, methodology, researchQuestions, statistics, type Payload } from "./payload";
 
 /**
  * The result as Markdown for export (Ch.21.2 #11). UNVERIFIED claims are left out unless asked for (Ch.21.8), and
@@ -66,8 +66,37 @@ function agentSections(schemaId: string, raw: Record<string, unknown>): string[]
       out.push("## Ethics", "", m.ethicsLikely ? "**Ethics approval is likely to be needed.**" : "", ...m.ethicsNotes.map((n) => `- ${n}`), "");
     }
   }
+  if (schemaId === "dataset-discovery/1") {
+    const ds = datasets(raw);
+    out.push("## Datasets", "", "_Licence and access are copied from the repository records; not legal advice._", "");
+    if (ds.length) {
+      out.push("| Dataset | Repository | Licence | Access | Size | Modality |", "|---|---|---|---|---|---|",
+               ...ds.map((d) => `| ${cell(d.url ? `[${d.name}](${d.url})` : d.name)} | ${cell(`${d.repository}: ${d.identifier}`)} | `
+                 + `${cell(d.licence)} | ${cell(d.access)} | ${cell(d.size)} | ${cell(d.modality)} |`), "");
+      for (const d of ds) {
+        out.push(`**${d.name}**: ${d.suitability ?? ""}`, ...d.constraintNotes.map((n) => `- ${n}`), "");
+      }
+    }
+    if (typeof raw.comparison === "string") out.push("## Comparison", "", raw.comparison, "");
+  }
+  if (schemaId === "statistical-analysis/1") {
+    const s = statistics(raw);
+    if (s.test) out.push("## Recommended test", "", `**${s.test}**: ${s.rationale ?? ""}`, "");
+    if (s.assumptions.length) {
+      out.push("| Assumption | Status | Checked by |", "|---|---|---|",
+               ...s.assumptions.map((a) => `| ${cell(a.assumption)} | ${a.status} | ${cell(a.evidence ?? "–")} |`), "");
+    }
+    if (s.results.length) {
+      out.push("## Computed results", "", "_Every number below was computed by the platform's statistics tool._", "",
+               ...s.results.map((r) => `- **${r.function}** (${r.callId}): \`${JSON.stringify(r.result)}\``), "");
+    }
+    if (s.interpretation) out.push("## Interpretation", "", s.interpretation, "");
+    if (s.multipleComparisons) out.push(`_Multiple comparisons: ${s.multipleComparisons}_`, "");
+  }
   return out;
 }
+
+const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 
 function label(type: string): string {
   return { SUPPORTED: "Supported", INTERPRETATION: "AI interpretation", HYPOTHESIS: "Hypothesis",

@@ -12,31 +12,41 @@ export interface PickableDocument {
   status: string;
 }
 
+export interface PickableDataFile {
+  dataFileId: string;
+  filename: string;
+  rowCount?: number;
+}
+
 interface Props {
   fields: Field[];
   values: FormValues;
   onChange: (values: FormValues) => void;
   errors: FieldErrors;
   documents: PickableDocument[];
+  /** Ready data files of the project, for a `data_file_id` field. */
+  dataFiles?: PickableDataFile[];
   disabled?: boolean;
   /** Path prefix of nested fields, for error lookup. */
   prefix?: string;
 }
 
 /** Renders the fields of an agent's input schema (Ch.21.4 AgentComposer > SchemaForm, DocumentPicker). */
-export function SchemaForm({ fields, values, onChange, errors, documents, disabled, prefix = "" }: Props) {
+export function SchemaForm({ fields, values, onChange, errors, documents, dataFiles = [], disabled, prefix = "" }: Props) {
   const set = (name: string, v: FormValue) => onChange({ ...values, [name]: v });
   return (
     <div className="space-y-4">
       {fields.map((f) => (
         <FieldInput key={f.name} field={f} value={values[f.name]} onChange={(v) => set(f.name, v)}
-                    errors={errors} path={prefix + f.name} documents={documents} disabled={disabled} />
+                    errors={errors} path={prefix + f.name} documents={documents} dataFiles={dataFiles}
+                    disabled={disabled} />
       ))}
     </div>
   );
 }
 
-function FieldInput({ field: f, value, onChange, errors, path, documents, disabled }: {
+function FieldInput({ field: f, value, onChange, errors, path, documents, dataFiles, disabled }: {
+  dataFiles: PickableDataFile[];
   field: Field;
   value: FormValue | undefined;
   onChange: (v: FormValue) => void;
@@ -80,6 +90,19 @@ function FieldInput({ field: f, value, onChange, errors, path, documents, disabl
                      onChange={(e) => onChange(e.target.value)}>
           <option value="">None</option>
           {documents.map((d) => <option key={d.documentId} value={d.documentId}>{d.filename}</option>)}
+        </SelectField>
+      );
+    case "dataFile":
+      return (
+        <SelectField label={label} hint={hint ?? (dataFiles.length === 0
+          ? "No ready data file: upload a CSV file on the Documents page." : "A CSV file of this project.")}
+                     error={error} value={text} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+          <option value="">None</option>
+          {dataFiles.map((d) => (
+            <option key={d.dataFileId} value={d.dataFileId}>
+              {d.filename}{d.rowCount !== undefined ? ` (${d.rowCount} rows)` : ""}
+            </option>
+          ))}
         </SelectField>
       );
     case "documents":

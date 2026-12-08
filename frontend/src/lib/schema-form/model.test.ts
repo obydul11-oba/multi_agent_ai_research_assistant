@@ -90,4 +90,14 @@ describe("values from an existing input", () => {
     expect(values.include_criteria).toBe("field trials\ndeep learning");
     expect(buildInput(fields, values).input).toEqual({ ...proposed, max_results: 25 });
   });
+
+  it("offers a data file picker for data_file_id", () => {
+    const fields = fieldsOf({ type: "object", required: ["question"], properties: {
+      question: { type: "string" }, data_file_id: { anyOf: [{ type: "string" }, { type: "null" }], default: null } } });
+    const f = fields.find((x) => x.name === "data_file_id");
+    expect(f).toMatchObject({ kind: "dataFile", required: false });
+    expect(buildInput(fields, { ...initialValues(fields), question: "q", data_file_id: "f1" }).input)
+      .toEqual({ question: "q", data_file_id: "f1" });
+    expect(buildInput(fields, { ...initialValues(fields), question: "q" }).input).toEqual({ question: "q" });
+  });
 });

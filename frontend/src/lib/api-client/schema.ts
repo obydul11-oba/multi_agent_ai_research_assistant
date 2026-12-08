@@ -340,6 +340,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/data-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["dataFile_list"];
+        put?: never;
+        post: operations["dataFile_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/data-files/{dataFileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["dataFile_get"];
+        put?: never;
+        post?: never;
+        delete: operations["dataFile_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/data-files/{dataFileId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["dataFile_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/documents": {
         parameters: {
             query?: never;
@@ -872,6 +920,50 @@ export interface components {
             id?: string;
             /** Format: int64 */
             seq?: number;
+        };
+        DataFileColumnView: {
+            /** Format: int32 */
+            distinct?: number;
+            /** Format: int32 */
+            missing?: number;
+            name?: string;
+            type?: string;
+        };
+        DataFileListResponse: {
+            items?: components["schemas"]["DataFileView"][];
+        };
+        DataFileRegisterResponse: {
+            dataFile?: components["schemas"]["DataFileView"];
+            upload?: components["schemas"]["DataFileUploadUrl"];
+        };
+        DataFileUploadRequest: {
+            filename?: string;
+            mimeType?: string;
+            sha256?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+        };
+        DataFileUploadUrl: {
+            /** Format: int64 */
+            expiresInSeconds?: number;
+            method?: string;
+            url?: string;
+        };
+        DataFileView: {
+            columns?: components["schemas"]["DataFileColumnView"][];
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: uuid */
+            dataFileId?: string;
+            failureReason?: string;
+            filename?: string;
+            /** Format: int32 */
+            rowCount?: number;
+            /** Format: int64 */
+            sizeBytes?: number;
+            status?: string;
         };
         DeleteProjectRequest: {
             confirmName: string;
@@ -2094,6 +2186,121 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationResponse"];
+                };
+            };
+        };
+    };
+    dataFile_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataFileListResponse"];
+                };
+            };
+        };
+    };
+    dataFile_register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataFileUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataFileRegisterResponse"];
+                };
+            };
+        };
+    };
+    dataFile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                dataFileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataFileView"];
+                };
+            };
+        };
+    };
+    dataFile_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                dataFileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    dataFile_complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                dataFileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataFileView"];
                 };
             };
         };

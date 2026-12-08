@@ -10,6 +10,7 @@ import { Badge, EmptyState, Loading, PageHeader } from "@/components/ui/Status";
 import { describe } from "@/lib/api-client/client";
 import type { DocumentRow } from "@/lib/api-client/types";
 import { keys } from "@/lib/query";
+import { DataFilesPanel } from "@/features/data/DataFilesPanel";
 import { canEdit, useProject } from "@/features/projects/api";
 import { openDocument, useDeleteDocument, useDocuments, useDocumentStatus } from "./api";
 import { uploadError, uploadPdf, type UploadStep } from "./upload";
@@ -76,6 +77,7 @@ export function DocumentsPage() {
           </table>
         )}
       {deleting && <DeleteDocument projectId={projectId} doc={deleting} onClose={() => setDeleting(null)} />}
+      <DataFilesPanel projectId={projectId} editable={editable} />
     </div>
   );
 }

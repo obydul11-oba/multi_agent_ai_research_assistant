@@ -165,6 +165,26 @@ public class ObjectStore implements AutoCloseable {
     }
 
     /**
+     * Reads the whole object into memory, for small files the Core itself must parse (CSV data files). Reads at most
+     * {@code maxBytes} + 1 bytes, so a result longer than {@code maxBytes} means the object is too large. Empty when
+     * the object does not exist.
+     */
+    public Optional<byte[]> read(String key, int maxBytes) {
+        try (InputStream in = s3.getObject(b -> b.bucket(props.bucket()).key(key))) {
+            return Optional.of(in.readNBytes(maxBytes + 1));
+        } catch (NoSuchKeyException e) {
+            return Optional.empty();
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return Optional.empty();
+            }
+            throw e;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
      * Deletes the objects one by one; keys that do not exist are ignored (S3 semantics). Single deletes, because the
      * batch call needs a request checksum that not every S3-compatible store accepts; a document has few objects.
      */

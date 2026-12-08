@@ -1,5 +1,6 @@
 package ai.researchworkspace.recommendation.service;
 
+import ai.researchworkspace.data.service.DataFileService;
 import ai.researchworkspace.agent.domain.AgentView;
 import ai.researchworkspace.agent.domain.IntentCall;
 import ai.researchworkspace.agent.domain.Prerequisites;
@@ -58,11 +59,14 @@ public class RecommendationService {
     private final RecommendationLimits limits;
     private final TransactionTemplate tx;
 
+    private final DataFileService dataFiles;
+
     public RecommendationService(ProjectAccess access, ProjectService projects, AgentCatalogService catalog,
                                  DocumentQueries documents, KnowledgeQueries knowledge, AgentRuntimeClient runtime,
                                  IntentRulesRepository rules, RecommendationRepository recommendations,
                                  RateLimiter limiter, RecommendationLimits limits,
-                                 PlatformTransactionManager transactions) {
+                                 PlatformTransactionManager transactions, DataFileService dataFiles) {
+        this.dataFiles = dataFiles;
         this.access = access;
         this.projects = projects;
         this.catalog = catalog;
@@ -95,7 +99,8 @@ public class RecommendationService {
 
         var details = projects.get(userId, projectId);
         var facts = new Prerequisites.ProjectFacts(documents.usableCount(projectId),
-                knowledge.approvedFindings(projectId), projects.hasResearchTopic(projectId), 0);
+                knowledge.approvedFindings(projectId), projects.hasResearchTopic(projectId),
+                dataFiles.readyCount(projectId));
         List<AgentView> agents = catalog.listEnabled();
         Vocabulary vocab = catalog.vocabulary();
         Set<String> ids = agents.stream().map(AgentView::agentId).collect(Collectors.toSet());

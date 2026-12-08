@@ -118,6 +118,17 @@ ethics flag. Score runs against the rubrics with two raters:
 `(cd backend/agent-runtime && uv run python -m agent_runtime.evals.rubric ../../evals/agents/methodology/rubric.json ratings.json)`
 (format: `evals/agents/question-hypothesis/ratings-sample.json`).
 
+Analyse a CSV and find datasets: with the API, runtime and agent worker running and the catalog activated,
+`(cd backend/agent-runtime && uv run python ../../scripts/smoke-data-agents.py)` uploads a CSV (the Core checks and
+profiles it), runs Statistical Analysis on it (every number in the result comes from the statistics tool; assumption
+checks, a Vega-Lite chart) and Dataset Discovery (licences copied from the repository records or UNKNOWN). Data files
+are uploaded on a project's Documents page. Dataset search is fake by default; `DATASET_PROVIDER=live` queries
+DataCite, Zenodo and the Hugging Face Hub (no keys). Check the statistics functions against reference values:
+`(cd backend/agent-runtime && uv run python -m agent_runtime.evals.stats_reference ../../evals/agents/statistical-analysis/scenarios.json)`;
+score a dataset run's fields:
+`(cd backend/agent-runtime && uv run python -m agent_runtime.evals.dataset_fields gold.json output.json)`
+(format: `evals/agents/dataset-discovery/gold-sample.json`).
+
 Open the web app: with the API running, `scripts/run-web.sh` serves it at http://localhost:3000 (sign in, projects,
 Ask, agents and their workspaces, documents, runs and results, knowledge, conversations, settings; it proxies `/api/*` to the API). Browser
 uploads go straight to storage, which accepts the origins in `S3_CORS_ORIGINS`. Tests: `(cd frontend && npm test)`

@@ -82,6 +82,12 @@ class ProjectIsolationIntegrationTest {
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/documents/{documentId}/status", null),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/documents/{documentId}/content", null),
             new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/documents/{documentId}", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/data-files", "{\"filename\":\"x.csv\","
+                    + "\"sizeBytes\":10,\"mimeType\":\"text/csv\",\"sha256\":\"" + "c".repeat(64) + "\"}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/data-files", null),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/data-files/{dataFileId}", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/data-files/{dataFileId}/complete", null),
+            new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/data-files/{dataFileId}", null),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/findings", null),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/findings/{findingId}", null),
             new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/findings/{findingId}/approve",
@@ -131,6 +137,7 @@ class ProjectIsolationIntegrationTest {
     String sourceId;
     String handoffId;
     String chunkId;
+    String dataFileId;
     @Autowired ai.researchworkspace.agent.service.AgentCatalogService catalog;
 
     @BeforeEach
@@ -183,6 +190,14 @@ class ProjectIsolationIntegrationTest {
                 INSERT INTO project_sources (project_id, source_type, title, title_fingerprint)
                 VALUES (cast(:p AS uuid), 'PAPER', 'canary-7f3a source', 'canary') RETURNING id::text
                 """).param("p", projectId).query(String.class).single();
+        // A READY data file (FR-18).
+        dataFileId = jdbc.sql("""
+                INSERT INTO data_files (project_id, uploaded_by, filename, object_key, size_bytes, sha256, status,
+                    row_count, delimiter, columns, expires_at)
+                VALUES (cast(:p AS uuid), :u, 'canary.csv', 'projects/' || :p || '/data/canary.csv', 10, :h, 'READY',
+                    1, ',', '[]', now() + interval '1 day') RETURNING id::text
+                """).param("p", projectId).param("u", owner.id()).param("h", "d".repeat(64))
+                .query(String.class).single();
         // A handoff proposed by the execution (Ch.20.8).
         handoffId = jdbc.sql("""
                 INSERT INTO handoff_requests (project_id, source_execution_id, needed_capability, reason,
@@ -205,7 +220,7 @@ class ProjectIsolationIntegrationTest {
                 .replace("{requestId}", requestId).replace("{recommendationId}", recommendationId)
                 .replace("{documentId}", documentId).replace("{findingId}", findingId)
                 .replace("{sourceId}", sourceId).replace("{handoffId}", handoffId)
-                .replace("{chunkId}", chunkId);
+                .replace("{chunkId}", chunkId).replace("{dataFileId}", dataFileId);
     }
 
     void cancelSetUpExecution() throws Exception {

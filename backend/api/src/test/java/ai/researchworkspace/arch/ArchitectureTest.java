@@ -69,7 +69,7 @@ class ArchitectureTest {
                     "ai.researchworkspace.agent..", "ai.researchworkspace.recommendation..",
                     "ai.researchworkspace.execution..", "ai.researchworkspace.conversation..",
                     "ai.researchworkspace.document..", "ai.researchworkspace.knowledge..",
-                    "ai.researchworkspace.tool..", "ai.researchworkspace.storage..")
+                    "ai.researchworkspace.tool..", "ai.researchworkspace.storage..", "ai.researchworkspace.data..")
             .allowEmptyShould(true);
 
     /** Ch.7.1: "execution knows about knowledge, never the reverse". */

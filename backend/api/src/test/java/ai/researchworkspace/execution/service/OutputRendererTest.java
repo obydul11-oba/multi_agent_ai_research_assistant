@@ -61,4 +61,43 @@ class OutputRendererTest {
                 .contains("**Ethics approval is likely to be needed.**\n\n- Involves farmers.");
         assertThat(OutputRenderer.markdown(Map.of("summary", "s"))).doesNotContain("## Ethics");
     }
+
+    @Test
+    void datasetsAreRenderedWithCopiedLicencesAndConstraintNotes() {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("summary", "s");
+        payload.put("comparison", "Z is better.");
+        payload.put("datasets", List.of(Map.of("name", "Rice | leaves", "repository", "zenodo", "identifier", "10.1/z",
+                "url", "https://zenodo.org/records/1", "licence", "cc-by-4.0", "access_conditions", "open",
+                "size", "2 GB", "modality", "image", "suitability", "Field photos.",
+                "constraint_notes", List.of("Licence fits."))));
+        String md = OutputRenderer.markdown(payload);
+        assertThat(md).contains("not legal advice")
+                .contains("| [Rice \\| leaves](https://zenodo.org/records/1) | zenodo: 10.1/z | cc-by-4.0 | open | 2 GB | image |")
+                .contains("**Rice | leaves**: Field photos.\n- Licence fits.")
+                .contains("## Comparison\n\nZ is better.");
+    }
+
+    @Test
+    void statisticsAreRenderedWithAssumptionsToolResultsAndNotes() {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("summary", "s");
+        payload.put("test_recommendation", Map.of("test", "Welch t-test", "rationale", "Two groups.",
+                "assumptions", List.of(Map.of("assumption", "Normality", "status", "MET", "evidence", "c2")),
+                "alternatives", List.of("Mann-Whitney U")));
+        payload.put("computed_results", List.of(Map.of("function", "welch_t_test", "tool_call_id", "c1",
+                "result", Map.of("p_value", 0.001), "warnings", List.of("small groups"))));
+        payload.put("interpretation", "B yields more.");
+        payload.put("multiple_comparisons_note", "2 tests.");
+        payload.put("chart_spec", Map.of("title", "Mean yield"));
+        String md = OutputRenderer.markdown(payload);
+        assertThat(md).contains("**Welch t-test**: Two groups.")
+                .contains("| Normality | MET | c2 |")
+                .contains("- **welch_t_test** (c1): `{p_value=0.001}`\n  Warnings: small groups")
+                .contains("## Interpretation\n\nB yields more.")
+                .contains("_Multiple comparisons: 2 tests._")
+                .contains("(Mean yield)");
+        assertThat(OutputRenderer.markdown(Map.of("summary", "s"))).doesNotContain("## Recommended test")
+                .doesNotContain("## Datasets");
+    }
 }

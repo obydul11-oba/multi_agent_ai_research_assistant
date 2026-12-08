@@ -8,7 +8,8 @@ import java.util.UUID;
  * Plain Markdown rendering of an output, stored as {@code execution_outputs.rendered_markdown} for export and for
  * the conversation: the common {@code AgentOutput} part (summary, claims, limitations) and, when present, the
  * Literature Review parts (Ch.12.4: per-paper summaries, comparison matrix, common findings, disagreements; D57),
- * research gaps (Ch.12.5), questions and hypotheses (Ch.12.6) and the methodology (Ch.12.7).
+ * research gaps (Ch.12.5), questions and hypotheses (Ch.12.6), the methodology (Ch.12.7), datasets (Ch.12.8) and
+ * statistics (Ch.12.9).
  * Interactive agent-specific views are rendered by the web client from the payload by schema id (Ch.9.4).
  */
 final class OutputRenderer {
@@ -81,6 +82,8 @@ final class OutputRenderer {
         }
         questionsAndHypotheses(md, payload);
         methodology(md, payload);
+        datasets(md, payload);
+        statistics(md, payload);
         if (payload.get("claims") instanceof List<?> claims && !claims.isEmpty()) {
             md.append("\n## Claims\n\n");
             for (Object o : claims) {
@@ -177,6 +180,82 @@ final class OutputRenderer {
                 md.append("**Ethics approval is likely to be needed.**\n\n");
             }
             notes.forEach(x -> md.append("- ").append(text(x)).append("\n"));
+        }
+    }
+
+    /** Ch.12.8: candidate datasets with the record's licence, access, size and modality, and the comparison. */
+    private static void datasets(StringBuilder md, Map<String, Object> payload) {
+        if (!(payload.get("datasets") instanceof List<?> rows) || !payload.containsKey("comparison")) {
+            return;
+        }
+        md.append("\n## Datasets\n\n_Licence and access are copied from the repository records; not legal advice._\n\n");
+        if (!rows.isEmpty()) {
+            md.append("| Dataset | Repository | Licence | Access | Size | Modality |\n|---|---|---|---|---|---|\n");
+            for (Object o : rows) {
+                if (o instanceof Map<?, ?> d) {
+                    String name = d.get("url") instanceof String u && !u.isBlank()
+                            ? "[" + cell(text(d.get("name"))) + "](" + u.replace(")", "%29") + ")"
+                            : cell(text(d.get("name")));
+                    md.append("| ").append(name).append(" | ").append(cell(text(d.get("repository")))).append(": ")
+                            .append(cell(text(d.get("identifier")))).append(" | ")
+                            .append(cell(text(d.get("licence")))).append(" | ")
+                            .append(cell(text(d.get("access_conditions")))).append(" | ")
+                            .append(cell(text(d.get("size")))).append(" | ")
+                            .append(cell(text(d.get("modality")))).append(" |\n");
+                }
+            }
+            for (Object o : rows) {
+                if (o instanceof Map<?, ?> d) {
+                    md.append("\n**").append(text(d.get("name"))).append("**: ").append(text(d.get("suitability")))
+                            .append("\n");
+                    if (d.get("constraint_notes") instanceof List<?> cn) {
+                        cn.forEach(x -> md.append("- ").append(text(x)).append("\n"));
+                    }
+                }
+            }
+        }
+        md.append("\n## Comparison\n\n").append(text(payload.get("comparison"))).append("\n");
+    }
+
+    /** Ch.12.9: the recommended test, its assumption checks, the tool-computed results and the interpretation. */
+    private static void statistics(StringBuilder md, Map<String, Object> payload) {
+        if (!(payload.get("test_recommendation") instanceof Map<?, ?> rec)) {
+            return;
+        }
+        md.append("\n## Recommended test\n\n**").append(text(rec.get("test"))).append("**: ")
+                .append(text(rec.get("rationale"))).append("\n");
+        if (rec.get("assumptions") instanceof List<?> as && !as.isEmpty()) {
+            md.append("\n| Assumption | Status | Checked by |\n|---|---|---|\n");
+            for (Object o : as) {
+                if (o instanceof Map<?, ?> a) {
+                    md.append("| ").append(cell(text(a.get("assumption")))).append(" | ")
+                            .append(cell(text(a.get("status")))).append(" | ")
+                            .append(cell(text(a.get("evidence")))).append(" |\n");
+                }
+            }
+        }
+        if (rec.get("alternatives") instanceof List<?> alt && !alt.isEmpty()) {
+            md.append("\nAlternatives: ").append(joined(alt)).append("\n");
+        }
+        if (payload.get("computed_results") instanceof List<?> results && !results.isEmpty()) {
+            md.append("\n## Computed results\n\n_Every number below was computed by statistical_compute._\n\n");
+            for (Object o : results) {
+                if (o instanceof Map<?, ?> r) {
+                    md.append("- **").append(text(r.get("function"))).append("** (").append(text(r.get("tool_call_id")))
+                            .append("): `").append(text(r.get("result")).replace("`", "'")).append("`\n");
+                    if (r.get("warnings") instanceof List<?> w && !w.isEmpty()) {
+                        md.append("  Warnings: ").append(joined(w)).append("\n");
+                    }
+                }
+            }
+        }
+        md.append("\n## Interpretation\n\n").append(text(payload.get("interpretation"))).append("\n");
+        if (payload.get("multiple_comparisons_note") instanceof String note && !note.isBlank()) {
+            md.append("\n_Multiple comparisons: ").append(note).append("_\n");
+        }
+        if (payload.get("chart_spec") instanceof Map<?, ?> chart) {
+            md.append("\n_A chart was produced (").append(text(chart.get("title")).isBlank() ? "Vega-Lite"
+                    : text(chart.get("title"))).append("); open the result in the workspace to view it._\n");
         }
     }
 

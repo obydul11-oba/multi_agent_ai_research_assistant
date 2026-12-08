@@ -47,6 +47,7 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `OPENALEX_API_KEY` | Recommended with `live` | U12 | Free key from openalex.org (account settings). Without it, OpenAlex use is limited. |
 | `OPENALEX_DAILY_SEARCHES` | No (1000) | U12 | OpenAlex searches allowed per UTC day across all workers; past it, search falls back to Crossref (DOI lookups are not counted). |
 | `CROSSREF_MAILTO` | Recommended with `live` | U12 | A contact email; puts requests in Crossref's faster "polite" pool. No signup. Sent to Crossref only. |
+| `DATASET_PROVIDER` | No (`fake`) | U19 | Dataset search for the Dataset Discovery agent: `fake` (default: six fixed records, no network) or `live` (DataCite, Zenodo and the Hugging Face Hub, queried in parallel). No keys: all three public APIs answer anonymously. |
 | `SEMANTIC_SCHOLAR_API_KEY` | No | later | Not used yet: no Semantic Scholar adapter in U12 (D53). |
 
 Later units add more settings; they are listed here when introduced.

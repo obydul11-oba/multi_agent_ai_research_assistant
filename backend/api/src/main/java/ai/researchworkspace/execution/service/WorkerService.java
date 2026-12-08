@@ -5,6 +5,7 @@ import ai.researchworkspace.agent.service.AgentCatalogService;
 import ai.researchworkspace.common.domain.ApiException;
 import ai.researchworkspace.conversation.domain.Message;
 import ai.researchworkspace.conversation.service.ConversationService;
+import ai.researchworkspace.data.service.DataFileService;
 import ai.researchworkspace.execution.domain.Attempt;
 import ai.researchworkspace.execution.domain.Execution;
 import ai.researchworkspace.execution.domain.ExecutionErrorCodes;
@@ -90,11 +91,14 @@ public class WorkerService {
     private final Clock clock;
     private final JsonMapper json;
 
+    private final DataFileService dataFiles;
+
     public WorkerService(ExecutionRepository executions, ExecutionLifecycle lifecycle, ExecutionEvents events,
                          GrantTokens grants, AgentCatalogService agents, ConversationService conversations,
                          KnowledgeQueries knowledge, FindingRecorder findings, SourceRecorder sources,
                          HandoffService handoffs, SchemaValidator schemas, ExecutionLimits limits, Clock clock,
-                         JsonMapper json) {
+                         JsonMapper json, DataFileService dataFiles) {
+        this.dataFiles = dataFiles;
         this.executions = executions;
         this.lifecycle = lifecycle;
         this.events = events;
@@ -286,6 +290,25 @@ public class WorkerService {
                 MAX_CHUNKS);
         String title = chunks.isEmpty() ? null : chunks.getFirst().title();
         return new DocumentRead(documentId, title, chunks);
+    }
+
+    /**
+     * The execution's data file (its input's {@code data_file_id}) with profile and text; backs the statistics and
+     * chart tools (FR-18, D86). Any other file of the project is refused, as for documents outside the selection.
+     */
+    public DataFileService.Content readDataFile(String grantToken, UUID executionId, UUID dataFileId) {
+        Grant g = grants.verifyExecution(grantToken, executionId);
+        Execution e = executions.find(executionId).orElseThrow(() -> ApiException.notFound("Execution not found"));
+        if (!e.projectId().equals(g.projectId())) {
+            throw new ApiException(403, ExecutionErrorCodes.GRANT_INVALID, "grant project mismatch");
+        }
+        requireRunning(executionId, g.attemptNo());
+        Object named = e.input() == null ? null : e.input().get("data_file_id");
+        if (!dataFileId.toString().equals(named)) {
+            throw new ApiException(403, ExecutionErrorCodes.GRANT_INVALID,
+                    "the data file is not the execution's selected data file");
+        }
+        return dataFiles.readForExecution(g.projectId(), dataFileId);
     }
 
     /** Documents named by the execution input ({@code document_ids} / {@code document_id}), or null for all. */

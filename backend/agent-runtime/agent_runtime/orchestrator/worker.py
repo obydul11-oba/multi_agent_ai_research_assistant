@@ -30,7 +30,7 @@ from agent_runtime.core.client import Claim, CoreClient, CoreUnavailable, Supers
 from agent_runtime.embeddings.base import Embedder
 from agent_runtime.errors import AgentError, ErrorClass
 from agent_runtime.knowledge.verification import EvidenceChecker
-from agent_runtime.tools.adapters import document_tools, knowledge_tool
+from agent_runtime.tools.adapters import data_tools, document_tools, knowledge_tool
 from agent_runtime.llm.gateway import LLMGateway
 from agent_runtime.orchestrator.engine import ExecutionEngine
 from agent_runtime.queue.commands import Command, CommandQueue
@@ -125,6 +125,10 @@ class AttemptCore:
         """Backs pdf_reader and pdf_table_extractor for this attempt."""
         return await self.client.document_chunks(self.spec, self.claim.grant, document_id, page_from, page_to,
                                                  chunk_types)
+
+    async def read_data_file(self, data_file_id: str):
+        """Backs statistical_compute and data_visualization for this attempt."""
+        return await self.client.data_file(self.spec, self.claim.grant, data_file_id)
 
     async def project_context(self, spec: ExecutionSpec) -> dict | None:
         return await self.client.context(spec, self.claim.grant)
@@ -254,7 +258,8 @@ class Worker:
         spec = claim.spec
         core = AttemptCore(self.client, self.queue, claim, self.embedder)
         checker = EvidenceChecker(self.llm, core.usage_log) if self.verification else None
-        tools = self.tools.with_tools(knowledge_tool(core.tool_search), *document_tools(core.read_document))
+        tools = self.tools.with_tools(knowledge_tool(core.tool_search), *document_tools(core.read_document),
+                                      *data_tools(core.read_data_file))
         engine = ExecutionEngine(self.agents, tools, self.llm, core, self.checkpointer,
                                  core.tool_log, core.usage_log, checker, self.sources)
         run = asyncio.create_task(self._run(engine, core, claim))
@@ -382,6 +387,7 @@ async def serve() -> None:
     from agent_runtime.embeddings.factory import create_embedder
     from agent_runtime.scholarly.factory import create_scholarly
     from agent_runtime.tools.adapters import build_tool_registry
+    from agent_runtime.tools.datasets import create_datasets
     from agent_runtime.tools.citations import SourceVerifier
     from agent_runtime.llm.factory import build_llm_gateway
     from agent_runtime.orchestrator.bootstrap import build_agent_registry
@@ -396,6 +402,7 @@ async def serve() -> None:
     worker_id = settings.worker_id or f"{socket.gethostname()}-{os.getpid()}"
     redis = Redis.from_url(settings.redis_url)
     scholarly = create_scholarly(settings, redis)
+    datasets = create_datasets(settings)
     client = CoreClient(settings.core_api_url, settings.agent_runtime_private_key)
     queue = CommandQueue(redis, settings.command_stream, settings.command_group, worker_id,
                          settings.dead_letter_stream)
@@ -405,7 +412,7 @@ async def serve() -> None:
         loop.add_signal_handler(sig, stop.set)
     try:
         async with postgres_checkpointer(settings.runtime_database_url) as saver:
-            worker = Worker(queue, client, build_agent_registry(), build_tool_registry(scholarly),
+            worker = Worker(queue, client, build_agent_registry(), build_tool_registry(scholarly, datasets),
                             build_llm_gateway(settings),
                             saver, worker_id, settings.worker_concurrency, settings.worker_heartbeat_s,
                             settings.worker_result_retry_s, settings.worker_reclaim_idle_s,
@@ -418,6 +425,7 @@ async def serve() -> None:
     finally:
         await client.aclose()
         await scholarly.aclose()
+        await datasets.aclose()
         await redis.aclose()
 
 

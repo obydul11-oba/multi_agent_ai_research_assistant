@@ -1,0 +1,7 @@
+{
+  "datasets": [
+    {"repository": "zenodo", "identifier": "10.5281/zenodo.900001", "licence": "cc-by-4.0", "access_conditions": "open", "size": "2.1 GB", "modality": "image"},
+    {"repository": "datacite", "identifier": "10.1234/fake.crop.yield", "licence": "cc-by-4.0", "access_conditions": "UNKNOWN", "size": "UNKNOWN", "modality": "tabular"},
+    {"repository": "zenodo", "identifier": "10.5281/zenodo.404", "licence": "UNKNOWN", "access_conditions": "UNKNOWN", "size": "UNKNOWN", "modality": "UNKNOWN"}
+  ]
+}

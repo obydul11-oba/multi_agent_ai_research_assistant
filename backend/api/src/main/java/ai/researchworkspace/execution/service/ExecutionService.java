@@ -14,6 +14,8 @@ import ai.researchworkspace.common.domain.Page;
 import ai.researchworkspace.common.service.AuditService;
 import ai.researchworkspace.conversation.service.ConversationService;
 import ai.researchworkspace.document.service.DocumentQueries;
+import ai.researchworkspace.data.domain.DataFileErrorCodes;
+import ai.researchworkspace.data.service.DataFileService;
 import ai.researchworkspace.execution.domain.Execution;
 import ai.researchworkspace.execution.domain.ExecutionErrorCodes;
 import ai.researchworkspace.execution.domain.ExecutionLimits;
@@ -75,10 +77,14 @@ public class ExecutionService {
     private final ExecutionLimits limits;
     private final JsonMapper json;
 
+    private final DataFileService dataFiles;
+
     public ExecutionService(ExecutionRepository executions, ExecutionLifecycle lifecycle, ExecutionRedis redis,
                             ProjectAccess access, ProjectService projects, AgentCatalogService agents,
                             ConversationService conversations, DocumentQueries documents, KnowledgeQueries knowledge,
-                            SchemaValidator schemas, AuditService audit, ExecutionLimits limits, JsonMapper json) {
+                            SchemaValidator schemas, AuditService audit, ExecutionLimits limits, JsonMapper json,
+                            DataFileService dataFiles) {
+        this.dataFiles = dataFiles;
         this.executions = executions;
         this.lifecycle = lifecycle;
         this.redis = redis;
@@ -174,8 +180,10 @@ public class ExecutionService {
                     + String.join("; ", errors));
         }
         checkDocuments(projectId, input);
+        checkDataFile(projectId, input);
         var facts = new Prerequisites.ProjectFacts(documents.usableCount(projectId),
-                knowledge.approvedFindings(projectId), projects.hasResearchTopic(projectId), 0);
+                knowledge.approvedFindings(projectId), projects.hasResearchTopic(projectId),
+                dataFiles.readyCount(projectId));
         var blocking = Prerequisites.blocking(version.prerequisites(), facts);
         if (!blocking.isEmpty()) {
             throw ApiException.conflict(ExecutionErrorCodes.PREREQUISITE_MISSING, "Missing: " + blocking.stream()
@@ -207,6 +215,25 @@ public class ExecutionService {
     }
 
     /** Documents referenced by the input must belong to the project and be usable (Ch.20.7 validation). */
+    /** A {@code data_file_id} in the input must name a READY data file of this project (FR-18). */
+    private void checkDataFile(UUID projectId, Map<String, Object> input) {
+        if (!(input.get("data_file_id") instanceof String s)) {
+            return;
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(s);
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest("data_file_id is not a UUID: " + s);
+        }
+        var file = dataFiles.find(projectId, id)
+                .orElseThrow(() -> ApiException.badRequest("data file not found in this project: " + id));
+        if (!file.ready()) {
+            throw ApiException.conflict(DataFileErrorCodes.DATA_FILE_NOT_READY,
+                    "The data file is " + file.status().toLowerCase(java.util.Locale.ROOT) + ", not ready");
+        }
+    }
+
     private void checkDocuments(UUID projectId, Map<String, Object> input) {
         Set<String> raw = new LinkedHashSet<>();
         if (input.get("document_ids") instanceof List<?> list) {

@@ -17,6 +17,7 @@ export const keys = {
   conversation: (conversationId: string) => ["conversation", conversationId] as const,
   messages: (conversationId: string) => ["conversation", conversationId, "messages"] as const,
   documents: (projectId: string) => ["project", projectId, "documents"] as const,
+  dataFiles: (projectId: string) => ["project", projectId, "data-files"] as const,
   documentStatus: (projectId: string, documentId: string) =>
     ["project", projectId, "documents", documentId, "status"] as const,
   recommendation: (projectId: string, requestId: string) =>

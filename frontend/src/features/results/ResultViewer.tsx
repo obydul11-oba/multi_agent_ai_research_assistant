@@ -19,6 +19,7 @@ import { EvidenceDrawer, type EvidenceTarget } from "@/features/evidence/Evidenc
 import { useExecution } from "@/features/executions/api";
 import { statusLabel } from "@/features/executions/status";
 import { useFindings } from "@/features/knowledge/api";
+import { DatasetsView, StatisticsView } from "./DataViews";
 import { MethodologyView, QuestionsAndHypotheses } from "./DesignViews";
 import { exportMarkdown } from "./exportMarkdown";
 import {
@@ -96,6 +97,8 @@ export function ResultViewer() {
           {schemaId === "research-discovery/1" && <Candidates projectId={projectId} raw={payload.raw} />}
           {schemaId === "question-hypothesis/1" && <QuestionsAndHypotheses raw={payload.raw} />}
           {schemaId === "methodology/1" && <MethodologyView raw={payload.raw} />}
+          {schemaId === "dataset-discovery/1" && <DatasetsView raw={payload.raw} />}
+          {schemaId === "statistical-analysis/1" && <StatisticsView raw={payload.raw} />}
           {payload.limitations.length > 0 && (
             <section aria-labelledby="lim-h">
               <h2 id="lim-h" className="mb-2 text-lg font-semibold">Limitations</h2>

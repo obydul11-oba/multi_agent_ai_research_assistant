@@ -26,13 +26,13 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U16 | Frontend workspace | DONE |
 | U17 | Frontend knowledge and results | DONE |
 | U18 | Agents: Question/Hypothesis and Methodology | DONE |
-| U19 | Agents: Dataset Discovery and Statistical Analysis | TODO |
+| U19 | Agents: Dataset Discovery and Statistical Analysis | DONE |
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 217 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 216 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept; web 52 unit tests (`cd frontend && npm test`) and 12 Playwright journeys
+**Test suites (2026-12-08, Docker available):** Java 226 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 244 passed (`cd backend/agent-runtime && uv run pytest`);
+`uv run lint-imports`: 3 contracts kept; web 60 unit tests (`cd frontend && npm test`) and 13 Playwright journeys
 (`npm run e2e`, needs the API, runtime, agent worker and ingestion worker running).
 
 ## U00: Environment and repository bootstrap
@@ -1244,6 +1244,92 @@ scripts/publish-catalog.sh --activate            # activates question-hypothesis
 
 **Next unit**: U19, Agents: Dataset Discovery and Statistical Analysis.
 
+## U19: Agents: Dataset Discovery and Statistical Analysis
+
+**Built** (blueprint Ch.12.8-12.9, Ch.16.2, FR-18)
+- CSV data files (D86), module `data` in the Core:
+  - Table `data_files` (Flyway V8): status PENDING/READY/FAILED, size, SHA-256, delimiter, row count, column
+    profile (`jsonb`), failure reason.
+  - Routes under `/api/v1/projects/{id}/data-files`: register (EDITOR; presigned PUT as `text/csv`; 409 on a
+    duplicate hash or past 50 files), `{id}/complete` (size and hash checked, then the file is parsed and profiled:
+    delimiter `,` `;` or tab, header row, per column INTEGER/NUMBER/BOOLEAN/TEXT/EMPTY with missing and distinct
+    counts; a file that is not a usable table becomes FAILED with the reason, 422 FILE_REJECTED, and its object is
+    deleted), list, get, delete (409 DATA_FILE_IN_USE while an active run names it; audited).
+  - Limits (A103): 10 MB, 50 files per project, 200,000 rows, 100 columns, UTF-8. Abandoned PENDING rows are swept
+    after 24 h.
+  - Runs: a `data_file_id` in the input must name a READY file of the project (400 / 409 DATA_FILE_NOT_READY at
+    start); the DATA_FILE prerequisite and the recommendation facts count ready files. The runtime reads the file
+    through `GET /internal/v1/executions/{id}/data-files/{dataFileId}` (execution grant; only the file the run's
+    input names).
+- Tools (Ch.16.2), versions 1.1.0:
+  - `statistical_compute`: 19 fixed functions on the run's file or on numbers in the parameters (descriptive,
+    Shapiro-Wilk, Levene, t-tests, Welch, paired, Mann-Whitney, Wilcoxon, one-way ANOVA, Kruskal-Wallis, chi-square,
+    Fisher, Pearson, Spearman, linear and logistic regression, power and sample size for a t-test, Holm /
+    Bonferroni / BH correction) with SciPy and statsmodels (D87). Values rounded to 6 significant digits; a wrong
+    column or parameter goes back to the model as a readable error; small-sample and other caveats as `warnings`.
+  - `data_visualization`: a Vega-Lite subset (D88: bar, line, point, boxplot; x, y, colour; mean/median/sum/count
+    aggregate) validated by JSON Schema; the platform fills `data.values` from the file, a spec with its own `data`
+    is refused; at most 5,000 points and 50 groups.
+  - `dataset_search`: fake (six fixed records) or live (DataCite, Zenodo, Hugging Face Hub, in parallel, no keys);
+    records carry only what the repository states (`access_conditions` added); a failing repository is listed in
+    `repositories_failed` (D89).
+- Dataset Discovery Agent (`dataset-discovery` 1.1.0): candidates must be records the search returned (others and
+  duplicates are removed); licence, access, size and modality are copied from the record or UNKNOWN, whatever the
+  model wrote; licences or access that do not fit the person's constraints get `constraint_notes`; the
+  not-legal-advice limitation is always present.
+- Statistical Analysis Agent (`statistical-analysis` 1.1.0): recommended test with rationale and alternatives,
+  assumption checks, computed results, interpretation, chart. Governing rule, enforced after the run (D90):
+  `computed_results` are rebuilt from the successful tool calls only; an assumption is MET or VIOLATED only with
+  the id of the call that checked it, else UNCHECKED; a claim or interpretation with a number no tool produced
+  (A105) is UNVERIFIED with a limitation; the chart is the last valid `data_visualization` result. A note is added
+  when two or more hypothesis tests ran without a correction, and a causal-wording limitation unless the design is
+  described as randomised (A106). Without a file it plans (power, sample size) and says nothing was computed.
+- Engine: each tool record carries its `call_id` (the evidence the statistics checks cite); the gateway passes a
+  tool's INPUT error detail back to the model (D91).
+- Fake LLM (`llm/fake_data.py`): a stats run that describes, checks normality and variance, runs Welch and an
+  ANOVA, charts the means, and a dataset run.
+- Core Markdown (`OutputRenderer`) and the web result screen (`features/results/DataViews.tsx`): datasets with
+  unknown fields marked and constraint notes; the recommended test, the assumptions table with the checking call,
+  computed results (labelled as tool output), warnings, multiple-comparisons alert, interpretation; the chart drawn
+  by a built-in SVG renderer (`Chart.tsx`: validated palette, legend, per-mark tooltips, a values table). Markdown
+  export includes both. Documents page: a Data files panel (upload with a pre-check, profile per column, delete);
+  agent forms offer ready files for `data_file_id`.
+- Evaluation: `evals/agents/statistical-analysis/scenarios.json`, 10 reference scenarios run by
+  `python -m agent_runtime.evals.stats_reference` (10/10, Ch.12.9 "test choice and values against reference"); a
+  dataset field-accuracy scorer `python -m agent_runtime.evals.dataset_fields gold.json output.json` (per field,
+  UNKNOWN counts as right where the record states nothing; inferred licences reported, exit 1) with a gold sample
+  (Ch.12.8 "licence accuracy").
+
+**Tests**: Python 244 (was 216): every statistics function against reference values, chart subset validation and
+data inlining, record mapping for DataCite, Zenodo and Hugging Face, the fake search, both agents' governing rules
+(removed and duplicated datasets, UNKNOWN fields, constraint notes; rebuilt results, unchecked assumptions,
+ungrounded numbers, multiple-comparisons note, causal limitation), both agents end to end through the real engine,
+a wrong data file returned to the model, both eval scorers. Java 226 (was 217): CSV profiling (delimiters, types,
+missing markers, rejections), the data-file flow (register, complete, reject, duplicate, quota, delete in use,
+internal read limited to the run's file), project isolation of the new routes, Markdown for both formats. Web 60
+(was 52): data views, chart, upload pre-check, form field for data files. Playwright 13 (was 12): CSV upload and
+profile, ragged file rejected with the reason, statistics run with computed results and chart, dataset run; axe on
+every screen.
+
+**Verified live** (Compose stack, API, runtime, agent worker, catalog activated at 1.1.0):
+`smoke-data-agents.py` 17/17: upload and profile; ragged CSV rejected with the reason; duplicate refused; a stats
+run computes with `statistical_compute` (values equal to a local SciPy run), keeps only tool numbers and charts
+the file; Markdown stored; a missing file refused at start; a dataset run lists only searched records with unknown
+licences marked and the limitation; the DATA_FILE prerequisite sees the file. `DATASET_PROVIDER=live` checked once:
+DataCite, Zenodo and Hugging Face all answer. 13/13 Playwright journeys; `next build` succeeds.
+
+**Run and test**
+```bash
+scripts/publish-catalog.sh --activate            # activates dataset-discovery@1.1.0 and statistical-analysis@1.1.0
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-data-agents.py)
+(cd backend/agent-runtime && uv run python -m agent_runtime.evals.stats_reference \
+   ../../evals/agents/statistical-analysis/scenarios.json)
+(cd backend/agent-runtime && uv run python -m agent_runtime.evals.dataset_fields \
+   ../../evals/agents/dataset-discovery/gold-sample.json run-output.json)
+```
+
+**Next unit**: U20, Agents: Academic Writing and Critical Reviewer.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -1333,6 +1419,12 @@ scripts/publish-catalog.sh --activate            # activates question-hypothesis
 | D84 | U18 | Hypotheses carry `flags` set only by the platform (COMPOUND, NULL_NOT_DISTINCT, FALSIFICATION_VAGUE, VARIABLE_OVERLAP); both agents bumped to 1.1.0 | Ch.12.6 names untestable and compound hypotheses as the main failure modes but gives no check; fixed rules flag them for the person without rewriting the model's text. The version bump is needed because the manifest hash covers the configuration, not the schemas (see Known issues) |
 | D85 | U18 | Methodology's "at least one alternative" is an output-schema rule (an alternative must differ from the recommendation, trade-offs of at least 20 characters); the ethics flag comes from a fixed term list the model cannot clear | A schema rule gets the engine's one repair instead of a silent fix; a fixed list makes "flags where ethics approval is likely" (Ch.12.7) dependable whatever the model writes |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
+| D86 | U19 | Added a `data_files` table (Flyway V8) and data-file routes (register, complete, list, get, delete; internal read for the run) | FR-18 and Ch.12.9 need a CSV the agent computes on, but Ch.17 and Ch.20 have neither a table nor routes for tabular data; documents are for text and go through ingestion |
+| D87 | U19 | Runtime dependencies numpy, pandas, SciPy, statsmodels and jsonschema | The statistics tool must compute the tests Ch.12.9 names itself (the model never writes a number); these are the standard, tested implementations. jsonschema validates the chart subset |
+| D88 | U19 | Charts are a Vega-Lite subset (bar, line, point, boxplot; x, y, colour; simple aggregates) with data filled in by the platform, drawn by a built-in SVG renderer instead of the Vega runtime | A full Vega-Lite spec can load remote data and needs a large runtime; the subset covers what the analysis needs, keeps every drawn value a tool value, and the renderer follows the accessibility rules (legend, tooltips, values table) |
+| D89 | U19 | `dataset_search` records gain `access_conditions`; the output gains `repositories_failed`; tool versions 1.1.0 | Ch.12.8 asks for access conditions and the agent must say when a repository could not be searched |
+| D90 | U19 | The statistical result is rebuilt by the platform after the run: results only from successful tool calls, assumptions need the checking call's id, ungrounded numbers make a claim UNVERIFIED; Dataset Discovery fields copied from the records | "No numbers the tools did not produce" and "licence copied or UNKNOWN" (Ch.12.8-12.9) are checked by code rather than trusted to the model; nothing is silently invented |
+| D91 | U19 | Tool records carry the `call_id`; the gateway returns an INPUT error's detail to the model | The statistics checks cite calls as evidence; a wrong column or parameter is something the model can correct in its next step |
 
 ## Assumptions
 
@@ -1440,6 +1532,11 @@ scripts/publish-catalog.sh --activate            # activates question-hypothesis
 | A101 | U18 | A model claim restates a hypothesis when the statements are equal, or one contains the other and both are at least 20 characters (case and spacing ignored). |
 | A102 | U18 | Rubric scoring takes exactly two raters with whole-number scores on the rubric's scale; agreement is reported as exact, within one point and quadratic weighted kappa (undefined when there is no variation). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
+| A103 | U19 | Data file limits: 10 MB, 50 files per project, 200,000 data rows, 100 columns, column names up to 100 characters, UTF-8 with a header row; the delimiter is whichever of `,` `;` tab occurs most often in the header line outside quotes (a comma when none does). |
+| A104 | U19 | Missing values are empty cells and `NA`, `N/A`, `NaN`, `null`, `none`, `-` (any case), in the Core profile and the statistics tool alike; `true/false/yes/no` columns are BOOLEAN and computed as 0/1. |
+| A105 | U19 | A number in the model's text is grounded when it is within half a unit of its last written digit of a tool value, a number in the input or the claim's own quote, or a common constant (0.05, 0.01, 0.001, 0.1, 0.2, 0.8, 0.9, 0.95, 0.99, 80, 90, 95, 99). |
+| A106 | U19 | Causal wording is an English pattern list (causes, leads to, results in, due to, improves, reduces, increases X, ...); a design counts as randomised when it says randomised, randomly assigned, RCT, controlled experiment or random assignment. The multiple-comparisons note counts hypothesis tests only (not descriptive, assumption checks or planning). |
+| A107 | U19 | Dataset search keeps a record whose modality or licence is unknown even when the person filtered on it (it gets a constraint note instead); a known value that contradicts the filter excludes it. |
 
 ## Blueprint gaps to resolve in later units
 
@@ -1466,7 +1563,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 - The manifest hash (`manifestSha256`) covers the agent configuration, not its input and output schemas: a schema
   change without a version bump publishes as UNCHANGED and the Core keeps validating against the old schema. Bump
-  the manifest version whenever an agent's schemas change (done for U18; U19 and U20 must do the same).
+  the manifest version whenever an agent's schemas change (done for U18 and U19; U20 must do the same).
 - The hypothesis checks (A99) and the ethics term list (A100) are English only.
 
 - Browser uploads need the web origin in `S3_CORS_ORIGINS` (D79); a bucket provisioned outside the Core
@@ -1500,3 +1597,11 @@ Found during the first full read (details in the analysis of 2026-12-07):
 - VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
   "Unresolved compilation problems", run `mvn clean test`.
 - Maven prints a JNA "restricted method" warning on Java 25 (from Testcontainers); harmless.
+
+- With `LLM_PROVIDER=fake` the statistics and dataset runs follow fixed plans; test choice from a real model has only
+  been checked by the reference scenarios of the tool, not of the agent.
+- Hugging Face states licences only as tags; a dataset without a `license:` tag is UNKNOWN even when its card names
+  one. Zenodo search can take more than 10 s; the read timeout is 15 s and a slow repository is listed as failed.
+- The dataset gold sample only shows the format; licence accuracy means something only on records checked by hand
+  against the repositories.
+- Causal-wording and grounding checks (A105, A106) are English and pattern based.
