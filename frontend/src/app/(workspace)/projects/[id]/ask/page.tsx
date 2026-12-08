@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { Planned } from "@/components/shell/Planned";
+import { Suspense } from "react";
+import { Loading } from "@/components/ui/Status";
+import { AskPage } from "@/features/recommendations/AskPage";
 
 export const metadata: Metadata = { title: "Ask" };
 
 export default function Page() {
-  return <Planned title="Ask" purpose="Describe what you need; the workspace recommends agents and explains why." />;
+  return (
+    <Suspense fallback={<Loading />}>
+      <AskPage />
+    </Suspense>
+  );
 }

@@ -244,6 +244,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/executions/{executionId}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["execution_timeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -743,6 +759,9 @@ export interface components {
             name?: string;
             version?: string;
         };
+        AnswerAccepted: {
+            status?: string;
+        };
         AnswerRequest: {
             answer: string;
         };
@@ -782,18 +801,6 @@ export interface components {
         Capability: {
             id?: string;
             label?: string;
-        };
-        CompleteResponse: {
-            /** Format: uuid */
-            documentId?: string;
-            status?: string;
-            /** Format: int32 */
-            versionNo?: number;
-        };
-        ContentResponse: {
-            /** Format: int64 */
-            expiresInSeconds?: number;
-            url?: string;
         };
         ConversationResponse: {
             agentId?: string;
@@ -837,10 +844,59 @@ export interface components {
         DeleteProjectRequest: {
             confirmName: string;
         };
-        DeletionResponse: {
-            /** Format: date-time */
-            purgeAfter?: string;
+        DocumentCompleteResponse: {
+            /** Format: uuid */
+            documentId?: string;
             status?: string;
+            /** Format: int32 */
+            versionNo?: number;
+        };
+        DocumentContentResponse: {
+            /** Format: int64 */
+            expiresInSeconds?: number;
+            url?: string;
+        };
+        DocumentDeletionResponse: {
+            /** Format: int32 */
+            affectedFindings?: number;
+            status?: string;
+        };
+        DocumentListResponse: {
+            items?: components["schemas"]["DocumentView"][];
+            nextCursor?: string;
+        };
+        DocumentRegisterResponse: {
+            /** Format: uuid */
+            documentId?: string;
+            upload?: components["schemas"]["UploadView"];
+            /** Format: int32 */
+            versionNo?: number;
+        };
+        DocumentStatusResponse: {
+            /** Format: uuid */
+            documentId?: string;
+            errorCode?: string;
+            errorMessage?: string;
+            jobStatus?: string;
+            /** Format: int32 */
+            pageCount?: number;
+            stage?: string;
+            status?: string;
+            /** Format: int32 */
+            versionNo?: number;
+            warnings?: string[];
+        };
+        DocumentUploadRequest: {
+            filename?: string;
+            mimeType?: string;
+            sha256?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+        };
+        DocumentVersionResponse: {
+            upload?: components["schemas"]["UploadView"];
+            /** Format: int32 */
+            versionNo?: number;
         };
         DocumentView: {
             /** Format: date-time */
@@ -855,6 +911,8 @@ export interface components {
             status?: string;
             /** Format: int32 */
             versionNo?: number;
+            /** Format: int32 */
+            warningCount?: number;
         };
         ErrorView: {
             code?: string;
@@ -1013,10 +1071,6 @@ export interface components {
         ItemsAgentSummary: {
             items?: components["schemas"]["AgentSummary"][];
         };
-        ListResponse: {
-            items?: components["schemas"]["DocumentView"][];
-            nextCursor?: string;
-        };
         LoginRequest: {
             email: string;
             password: string;
@@ -1131,6 +1185,11 @@ export interface components {
             /** Format: int64 */
             sources?: number;
         };
+        ProjectDeletionResponse: {
+            /** Format: date-time */
+            purgeAfter?: string;
+            status?: string;
+        };
         ProjectResponse: {
             counts?: components["schemas"]["ProjectCounts"];
             /** Format: date-time */
@@ -1147,6 +1206,11 @@ export interface components {
             updatedAt?: string;
             /** Format: int64 */
             version?: number;
+        };
+        ProjectStatusResponse: {
+            /** Format: uuid */
+            id?: string;
+            status?: string;
         };
         RecommendationResponse: {
             ambiguities?: string[];
@@ -1188,11 +1252,10 @@ export interface components {
             password: string;
         };
         RegisterResponse: {
+            displayName?: string;
+            email?: string;
             /** Format: uuid */
-            documentId?: string;
-            upload?: components["schemas"]["UploadView"];
-            /** Format: int32 */
-            versionNo?: number;
+            id?: string;
         };
         RejectRequest: {
             note?: string;
@@ -1290,10 +1353,20 @@ export interface components {
             /** Format: uuid */
             recommendationId?: string;
         };
-        StatusResponse: {
-            /** Format: uuid */
-            id?: string;
-            status?: string;
+        TimelineEvent: {
+            /** Format: date-time */
+            createdAt?: string;
+            payload?: {
+                [key: string]: unknown;
+            };
+            /** Format: int32 */
+            seq?: number;
+            type?: string;
+        };
+        TimelineResponse: {
+            events?: components["schemas"]["TimelineEvent"][];
+            truncated?: boolean;
+            usage?: components["schemas"]["UsageView"];
         };
         UpdateMeRequest: {
             displayName?: string;
@@ -1312,23 +1385,23 @@ export interface components {
             researchDomain?: string;
             researchTopic?: string;
         };
-        UploadRequest: {
-            filename?: string;
-            mimeType?: string;
-            sha256?: string;
-            /** Format: int64 */
-            sizeBytes?: number;
-        };
         UploadView: {
             /** Format: int64 */
             expiresInSeconds?: number;
             method?: string;
             url?: string;
         };
-        VersionResponse: {
-            upload?: components["schemas"]["UploadView"];
+        UsageView: {
+            /** Format: int64 */
+            costMicroUsd?: number;
+            /** Format: int64 */
+            inputTokens?: number;
             /** Format: int32 */
-            versionNo?: number;
+            llmCalls?: number;
+            /** Format: int64 */
+            outputTokens?: number;
+            /** Format: int32 */
+            toolCalls?: number;
         };
     };
     responses: never;
@@ -1629,7 +1702,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusResponse"];
+                    "application/json": components["schemas"]["AnswerAccepted"];
                 };
             };
         };
@@ -1730,6 +1803,28 @@ export interface operations {
             };
         };
     };
+    execution_timeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                executionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineResponse"];
+                };
+            };
+        };
+    };
     project_list: {
         parameters: {
             query?: {
@@ -1821,7 +1916,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["ProjectDeletionResponse"];
                 };
             };
         };
@@ -1871,7 +1966,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusResponse"];
+                    "application/json": components["schemas"]["ProjectStatusResponse"];
                 };
             };
         };
@@ -1947,7 +2042,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListResponse"];
+                    "application/json": components["schemas"]["DocumentListResponse"];
                 };
             };
         };
@@ -1963,7 +2058,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UploadRequest"];
+                "application/json": components["schemas"]["DocumentUploadRequest"];
             };
         };
         responses: {
@@ -1973,7 +2068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RegisterResponse"];
+                    "application/json": components["schemas"]["DocumentRegisterResponse"];
                 };
             };
         };
@@ -1996,7 +2091,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["DocumentDeletionResponse"];
                 };
             };
         };
@@ -2019,7 +2114,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CompleteResponse"];
+                    "application/json": components["schemas"]["DocumentCompleteResponse"];
                 };
             };
         };
@@ -2044,7 +2139,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContentResponse"];
+                    "application/json": components["schemas"]["DocumentContentResponse"];
                 };
             };
         };
@@ -2067,7 +2162,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusResponse"];
+                    "application/json": components["schemas"]["DocumentStatusResponse"];
                 };
             };
         };
@@ -2084,7 +2179,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UploadRequest"];
+                "application/json": components["schemas"]["DocumentUploadRequest"];
             };
         };
         responses: {
@@ -2094,7 +2189,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VersionResponse"];
+                    "application/json": components["schemas"]["DocumentVersionResponse"];
                 };
             };
         };
@@ -2104,6 +2199,7 @@ export interface operations {
             query?: {
                 agentId?: string;
                 status?: string;
+                conversationId?: string;
                 cursor?: string;
                 limit?: number;
             };
@@ -2703,7 +2799,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusResponse"];
+                    "application/json": components["schemas"]["ProjectStatusResponse"];
                 };
             };
         };

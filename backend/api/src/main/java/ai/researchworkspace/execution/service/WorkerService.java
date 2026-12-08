@@ -320,12 +320,28 @@ public class WorkerService {
             throw ApiException.badRequest("type must be one of " + ExecutionEvent.WORKER_TYPES);
         }
         Map<String, Object> payload = data == null ? Map.of() : data;
+        if (ExecutionEvent.TOOL.equals(type)) {
+            payload = toolEvent(payload);   // name and outcome only (Ch.20.12)
+        }
         if (json.writeValueAsBytes(payload).length > MAX_EVENT_BYTES) {
             throw ApiException.badRequest("event data is larger than " + MAX_EVENT_BYTES + " bytes");
         }
         executions.lock(executionId).orElseThrow();
         requireRunning(executionId, attemptNo);
         return events.append(executionId, type, payload);
+    }
+
+    private static Map<String, Object> toolEvent(Map<String, Object> data) {
+        Map<String, Object> kept = new LinkedHashMap<>();
+        for (String k : List.of("tool", "outcome")) {
+            if (data.get(k) instanceof String v && !v.isBlank()) {
+                kept.put(k, v.length() > 100 ? v.substring(0, 100) : v);
+            }
+        }
+        if (!kept.containsKey("tool")) {
+            throw ApiException.badRequest("an execution.tool event needs the tool's name");
+        }
+        return kept;
     }
 
     /** Tool log batch (Ch.16.5); idempotent per call id. Only tools in the grant may appear. */

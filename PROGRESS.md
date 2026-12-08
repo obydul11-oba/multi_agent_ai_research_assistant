@@ -23,17 +23,17 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U13 | Literature Review agent | DONE |
 | U14 | Research Gap agent and handoffs | DONE |
 | U15 | Frontend foundation | DONE |
-| U16 | Frontend workspace | TODO |
+| U16 | Frontend workspace | DONE |
 | U17 | Frontend knowledge and results | TODO |
 | U18 | Agents: Question/Hypothesis and Methodology | TODO |
 | U19 | Agents: Dataset Discovery and Statistical Analysis | TODO |
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 212 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 197 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept; web 14 unit tests (`cd frontend && npm test`) and 6 Playwright journeys
-(`npm run e2e`, needs the API and worker running).
+**Test suites (2026-12-08, Docker available):** Java 214 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 198 passed (`cd backend/agent-runtime && uv run pytest`);
+`uv run lint-imports`: 3 contracts kept; web 33 unit tests (`cd frontend && npm test`) and 9 Playwright journeys
+(`npm run e2e`, needs the API, runtime, agent worker and ingestion worker running).
 
 ## U00: Environment and repository bootstrap
 
@@ -1025,6 +1025,84 @@ scripts/export-openapi.sh                            # after changing a public r
 
 **Next unit**: U16, Frontend workspace.
 
+## U16: Frontend workspace
+
+**Built** (blueprint Ch.21.2-21.7, Ch.20.5-20.7, Ch.20.12)
+- Screens (Ch.21.2):
+  - 4 Agent directory `/projects/[id]/agents`: enabled agents with capabilities and prerequisites in words
+    (required or recommended); "Start a conversation" opens a workspace. Nothing runs yet.
+  - 5 Ask `/projects/[id]/ask`: request (10-4,000 characters), ranked cards with rank, band (text and icon), reason,
+    missing prerequisites; banner when the analyser fell back to keyword rules; out-of-scope answer in words;
+    ambiguities; Select (opens a conversation with the agent, carrying the request and recommendation ids in the
+    URL) and "Not this one" (dismiss). The request id is kept in the URL, so a reload shows the same suggestions.
+  - 6 Agent workspace `/projects/[id]/agents/[agentId]/c/[conversationId]` (Ch.21.3): left, this agent's
+    conversations and "New conversation"; centre, messages (agent replies labelled as generated) with a card per
+    run, and the composer; right, the context panel (the agent's tools in words, the selected run live).
+    - Composer (Ch.21.4 AgentComposer > SchemaForm, DocumentPicker, StartButton; D74): the form is generated from
+      the agent's input schema (`lib/schema-form`): strings, numbers, booleans, enums, string lists, document
+      pickers (`document_ids`, `document_id`; READY and PARTIAL documents only), nested objects, lists of objects
+      and a JSON box for free-form objects, with the schema's limits checked in the browser. The longest required
+      text is the main field, other required fields follow, optional ones sit under "More options". A request
+      from Ask prefills the main field.
+    - Start: the person's words are posted to the conversation (documents as attachments), then the run starts
+      with an idempotency key per submitted form; after a refusal the message is not posted twice (A89).
+      Refusals (prerequisite missing, limits, cost cap, invalid input) are explained in words.
+  - 7 Conversation history `/projects/[id]/conversations`: your threads grouped by agent.
+  - 8 Document library `/projects/[id]/documents`: drop or choose PDFs; each file is checked (PDF, not empty,
+    50 MB), hashed (SHA-256) in the browser, registered, PUT straight to storage through the presigned URL and
+    completed, with its step shown. The table polls while a document is processing (A90) and shows status, pages,
+    size and the number of extraction warnings; "Details" shows the warnings and the failure reason, "Open" uses a
+    short-lived link in a new tab, "Delete" says how many findings now need review. The in-page PDF viewer with
+    passage highlighting comes with the evidence drawer (U17).
+  - 10 Execution monitor `/projects/[id]/executions`: history with agent and status filters in the URL, paging;
+    the selected run (`?run=`) live: status with icon, current stage, start and end, attempts, cost (model and
+    tool calls), failure reason, the waiting question (labelled as agent-generated) with an answer form, cancel,
+    "Resume as a new run", the result summary, and the timeline.
+  - 2 Dashboard: request box (pick a project, describe the task, continue on Ask with the text filled in).
+- `lib/sse/useExecutionEvents` also refreshes the timeline on every event and, at the end of a run, the project's
+  run lists and the conversation (where the agent's reply lands).
+- Backend:
+  - `GET /api/v1/executions/{id}/timeline` (D75): stored events (up to 1,000) and spend (model calls, tokens, tool
+    calls, cost in micro-USD) for the monitor, without opening a stream; index `llm_usage(execution_id)` (V7).
+  - `GET /api/v1/projects/{id}/executions?conversationId=` (D76): the runs of one conversation, for the thread.
+  - The document list carries `warningCount` from the version's quality report (D77).
+  - The runtime reports each tool call live as `execution.tool`; the Core keeps only the tool's name and outcome
+    (Ch.20.12), never its arguments (D78).
+  - Bucket CORS (D79): at start-up, with the bucket, the Core sets a CORS rule allowing `GET`, `PUT` and `HEAD`
+    from `S3_CORS_ORIGINS` (default `http://localhost:3000`). Without a rule SeaweedFS answers every origin;
+    with it, other origins get 403.
+  - Public DTOs that shared a simple name were merged into one schema in the contract (the document status answer
+    had lost its warnings). Renamed (`DocumentStatusResponse`, `ProjectStatusResponse`, `AnswerAccepted`, ...; the
+    JSON is unchanged) and guarded by `PublicDtoNamesTest`.
+
+**Tests**: Java 214 (was 212): the timeline (events in order, spend, 404 for outsiders), the conversation filter,
+`warningCount`, the tool event reduced to name and outcome (and refused without a name), the isolation table
+entry for the timeline route, unique public DTO names. Python 198 (was 197): tool calls reported live with name
+and outcome only. Web unit tests 33 (was 14): the schema-form model against the real agent input schemas (main
+field, defaults, ranges, enums through `$ref`, nested objects, lists of objects, JSON), the upload flow (hash,
+register, PUT, complete; storage refusal; duplicate in words), timeline wording, the composer (browser checks, post
+then start with an idempotency key, refusal and retry without a second message), run details (answer a question,
+resume a failed run, nothing for viewers), the extended SSE hook. Playwright journeys 9 (was 6): upload a PDF
+straight to storage until Ready, duplicate refused; dashboard request -> Ask -> select -> prefilled schema form ->
+run followed live to Completed with timeline, cost and the agent's reply -> Runs (filter) -> Conversations; agent
+directory -> workspace -> the form refuses to start without a document. Axe on every screen.
+
+**Verified live** (Compose stack, API, runtime, agent worker, ingestion worker): 9/9 journeys in 40 s; a PDF
+uploaded from the browser reached SeaweedFS and became Ready; CORS preflight from `http://localhost:3000` allowed,
+from another origin 403. No warnings from the dev server. `next build` succeeds (all project routes partially
+prerendered).
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh; scripts/publish-catalog.sh
+scripts/run-runtime.sh; scripts/run-worker.sh; scripts/run-ingestion-worker.sh
+scripts/run-web.sh                                   # http://localhost:3000
+(cd frontend && npm test && npm run lint && npm run typecheck && npm run api:check && npm run e2e)
+```
+
+**Next unit**: U17, Frontend knowledge and results.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -1100,7 +1178,13 @@ scripts/export-openapi.sh                            # after changing a public r
 | D70 | U15 | Tailwind CSS for styling and Radix primitives as the headless component library; `openapi-fetch` + `openapi-typescript` for the generated client | Ch.9 names "a headless component library" but none in particular; these are small and keep components accessible |
 | D71 | U15 | After registering, the web app signs in with the same credentials | Ch.20.3 register starts no session; asking for the password twice in a row adds nothing |
 | D72 | U15 | Project sections built in U16 and U17 (Ask, Agents, Conversations, Documents, Knowledge, Runs) are routed and show a "not available yet" page | The navigation and URLs of Ch.21.2 are fixed now; the screens follow in their units |
-| D73 | U15 | The dashboard has no request box, recent runs or items to review; the project screen has no members list; Settings has no usage | The request box needs a project and the Ask flow (U16); no Ch.20 route lists runs or review items across projects, project members or usage; added with the units that build those views or the routes (U16, U17, U21) |
+| D73 | U15 | The dashboard has no request box, recent runs or items to review; the project screen has no members list; Settings has no usage | The request box needs a project and the Ask flow (U16); no Ch.20 route lists runs or review items across projects, project members or usage; added with the units that build those views or the routes (U16, U17, U21). U16 added the request box |
+| D74 | U16 | The composer's form is generated in the browser from the agent's JSON Schema by a small renderer (`lib/schema-form`) instead of a schema-form library | The agents' schemas use a small subset (strings, numbers, booleans, enums, `$ref`, nullable `anyOf`, arrays of strings or objects); a renderer of ~300 lines keeps the fields accessible and the document picker native. Unknown shapes fall back to a JSON box; the Core validates again |
+| D75 | U16 | Added `GET /api/v1/executions/{id}/timeline` (stored events and spend) | Ch.21.2 #10 shows a timeline and cost, but Ch.20 has only the SSE stream, which takes a stream slot and replays only to the first terminal event; spend has no route at all |
+| D76 | U16 | `GET /projects/{id}/executions` takes an optional `conversationId` | The workspace thread shows each conversation's runs, including those without a reply yet |
+| D77 | U16 | The document list includes `warningCount` | Ch.21.2 #8 shows warnings in the library; the count avoids one status call per row, the text stays on the status route |
+| D78 | U16 | The runtime emits `execution.tool` for each tool call; the Core keeps `tool` and `outcome` only | Ch.20.12 lists the event ("name and outcome only") but nothing sent it; the Core enforces the limit so no argument can reach the browser |
+| D79 | U16 | The Core writes the bucket's CORS rule (`S3_CORS_ORIGINS`) when it creates the bucket | Browser uploads to presigned URLs need CORS; SeaweedFS without a rule allows any origin. Production, where the bucket is provisioned (`S3_CREATE_BUCKET=false`), sets the same rule in infrastructure |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -1194,6 +1278,10 @@ scripts/export-openapi.sh                            # after changing a public r
 | A86 | U15 | Automated accessibility check: axe with the WCAG 2.0/2.1/2.2 A and AA tags, failing on serious or critical issues, on every screen of the journeys; the manual audit of NFR-12 belongs to U21. |
 | A87 | U15 | The Playwright setup clears the per-IP sign-in and registration counters on the local stack, since every request reaches the API from the dev server's address (trusted forwarded headers come with the proxy in U21, A8). |
 | A88 | U15 | The API description is public and on by default (`API_DOCS_ENABLED`); it carries no data. Whether production serves it is decided with the deployment (U21). |
+| A89 | U16 | Starting from the composer posts the person's words as a message first, then starts the run. If the start is refused, the message stays in the conversation (it is what the person asked) and a retry does not post it again. |
+| A90 | U16 | The document library polls every 3 s while a document is processing (A53 stands): there is no per-project event stream in Ch.20, and polling stops when every document has settled. |
+| A91 | U16 | Selecting a recommendation opens a new conversation titled after the request; the recommendation id travels to the run start (Ch.20.7 `recommendationId`), which records the selection. Nothing starts on selection. |
+| A92 | U16 | The workspace's "Sources" and "Evidence drawer" (Ch.21.4 ContextPanel) and the in-page PDF viewer come with the result viewer in U17; U16 shows the result summary and the claim count. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -1219,8 +1307,8 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 ## Known issues
 
-- Browsers upload straight to SeaweedFS (`S3_PUBLIC_ENDPOINT`), which needs a CORS rule for the web origin; it is
-  added with the upload screen (U16), where a browser upload can be tested. Scripts and tests are not affected.
+- Browser uploads need the web origin in `S3_CORS_ORIGINS` (D79); a bucket provisioned outside the Core
+  (`S3_CREATE_BUCKET=false`) needs the same CORS rule set by infrastructure.
 - The web app's dev server reaches the API from one address, so all browsers share the per-IP sign-in and
   registration limits locally (A87).
 

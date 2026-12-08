@@ -9,8 +9,9 @@ import { describe } from "@/lib/api-client/client";
 import { useProjects } from "./api";
 import { CreateProjectButton } from "./CreateProjectDialog";
 import { ProjectCard } from "./ProjectCard";
+import { RequestBox } from "./RequestBox";
 
-/** Screen 2 (Ch.21.2): projects and available agents, with a first-use state. */
+/** Screen 2 (Ch.21.2): request box, projects and available agents, with a first-use state. */
 export function Dashboard() {
   const me = useMe();
   const projects = useProjects("ACTIVE");
@@ -21,6 +22,7 @@ export function Dashboard() {
     <main id="main" className="mx-auto max-w-5xl px-6 py-8">
       <PageHeader title={`Welcome, ${me.data?.displayName ?? ""}`}
                   description="Pick up a project, or start a new one." actions={<CreateProjectButton />} />
+      {projects.isSuccess && <RequestBox projects={items} />}
       <section aria-labelledby="projects-heading">
         <div className="mb-3 flex items-baseline justify-between">
           <h2 id="projects-heading" className="text-lg font-semibold">Your projects</h2>

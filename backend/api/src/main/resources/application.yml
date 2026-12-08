@@ -83,6 +83,8 @@ rw:
     access-key: ${S3_ACCESS_KEY:}
     secret-key: ${S3_SECRET_KEY:}
     create-bucket: ${S3_CREATE_BUCKET:true}
+    # Browser origins allowed to upload to presigned URLs; written as the bucket's CORS rule with the bucket.
+    cors-origins: ${S3_CORS_ORIGINS:http://localhost:3000}
   documents:
     # Ch.20.10 / Ch.22.1 / Ch.27.1. Quotas are assumptions (A40): the blueprint names a quota but no numbers.
     scheduling-enabled: ${RW_EXECUTION_SCHEDULING:true}   # ingest relay, purge, upload sweeper

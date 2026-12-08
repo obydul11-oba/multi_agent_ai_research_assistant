@@ -45,9 +45,9 @@ final class ProjectDtos {
         }
     }
 
-    record StatusResponse(UUID id, String status) {}
+    record ProjectStatusResponse(UUID id, String status) {}
 
-    record DeletionResponse(String status, Instant purgeAfter) {}
+    record ProjectDeletionResponse(String status, Instant purgeAfter) {}
 
     record CreateNoteRequest(
             @NotBlank @Size(max = Note.TITLE_MAX) String title,

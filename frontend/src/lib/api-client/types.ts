@@ -7,6 +7,30 @@ export type Project = Schemas["ProjectResponse"];
 export type AgentSummary = Schemas["AgentSummary"];
 export type CreateProjectBody = Schemas["CreateProjectRequest"];
 export type UpdateProjectBody = Schemas["UpdateProjectRequest"];
+export type AgentDetail = Schemas["AgentDetail"];
+export type Recommendations = Schemas["RecommendationResponse"];
+export type Recommendation = Schemas["RecommendationView"];
+export type Conversation = Schemas["ConversationResponse"];
+export type Message = Schemas["MessageResponse"];
+export type Execution = Schemas["ExecutionView"];
+export type ExecutionSummary = Schemas["ExecutionSummary"];
+export type Timeline = Schemas["TimelineResponse"];
+export type TimelineEvent = Schemas["TimelineEvent"];
+export type DocumentRow = Schemas["DocumentView"];
+export type DocumentStatusDetail = Schemas["DocumentStatusResponse"];
+
+/** Ch.11.1 execution states. */
+export type ExecutionStatus = "CREATED" | "QUEUED" | "RUNNING" | "WAITING_FOR_USER" | "COMPLETED" | "FAILED"
+  | "CANCELLED";
+
+/** A prerequisite as the agent manifest and the recommendation engine state it (Ch.9.3, D12). */
+export interface Prerequisite {
+  type?: string;
+  minimum?: number;
+  severity?: string;
+  capability?: string | null;
+  note?: string | null;
+}
 
 export type ProjectStatus = "ACTIVE" | "ARCHIVED";
 export type ProjectRole = "OWNER" | "EDITOR" | "VIEWER";

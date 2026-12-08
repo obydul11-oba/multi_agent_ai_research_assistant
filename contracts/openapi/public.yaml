@@ -244,7 +244,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StatusResponse"
+                $ref: "#/components/schemas/AnswerAccepted"
           description: OK
       tags:
       - execution-controller
@@ -340,6 +340,25 @@ paths:
           description: OK
       tags:
       - execution-controller
+  /api/v1/executions/{executionId}/timeline:
+    get:
+      operationId: execution_timeline
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimelineResponse"
+          description: OK
+      tags:
+      - execution-controller
   /api/v1/projects:
     get:
       operationId: project_list
@@ -411,7 +430,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DeletionResponse"
+                $ref: "#/components/schemas/ProjectDeletionResponse"
           description: OK
       tags:
       - project-controller
@@ -477,7 +496,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StatusResponse"
+                $ref: "#/components/schemas/ProjectStatusResponse"
           description: OK
       tags:
       - project-controller
@@ -561,7 +580,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListResponse"
+                $ref: "#/components/schemas/DocumentListResponse"
           description: OK
       tags:
       - document-controller
@@ -578,14 +597,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/UploadRequest"
+              $ref: "#/components/schemas/DocumentUploadRequest"
         required: true
       responses:
         "200":
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RegisterResponse"
+                $ref: "#/components/schemas/DocumentRegisterResponse"
           description: OK
       tags:
       - document-controller
@@ -610,7 +629,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DeletionResponse"
+                $ref: "#/components/schemas/DocumentDeletionResponse"
           description: OK
       tags:
       - document-controller
@@ -635,7 +654,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CompleteResponse"
+                $ref: "#/components/schemas/DocumentCompleteResponse"
           description: OK
       tags:
       - document-controller
@@ -666,7 +685,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ContentResponse"
+                $ref: "#/components/schemas/DocumentContentResponse"
           description: OK
       tags:
       - document-controller
@@ -691,7 +710,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StatusResponse"
+                $ref: "#/components/schemas/DocumentStatusResponse"
           description: OK
       tags:
       - document-controller
@@ -715,14 +734,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/UploadRequest"
+              $ref: "#/components/schemas/DocumentUploadRequest"
         required: true
       responses:
         "200":
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/VersionResponse"
+                $ref: "#/components/schemas/DocumentVersionResponse"
           description: OK
       tags:
       - document-controller
@@ -746,6 +765,12 @@ paths:
         required: false
         schema:
           type: string
+      - in: query
+        name: conversationId
+        required: false
+        schema:
+          type: string
+          format: uuid
       - in: query
         name: cursor
         required: false
@@ -1428,7 +1453,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StatusResponse"
+                $ref: "#/components/schemas/ProjectStatusResponse"
           description: OK
       tags:
       - project-controller
@@ -1496,6 +1521,11 @@ components:
         name:
           type: string
         version:
+          type: string
+    AnswerAccepted:
+      type: object
+      properties:
+        status:
           type: string
     AnswerRequest:
       type: object
@@ -1584,25 +1614,6 @@ components:
         id:
           type: string
         label:
-          type: string
-    CompleteResponse:
-      type: object
-      properties:
-        documentId:
-          type: string
-          format: uuid
-        status:
-          type: string
-        versionNo:
-          type: integer
-          format: int32
-    ContentResponse:
-      type: object
-      properties:
-        expiresInSeconds:
-          type: integer
-          format: int64
-        url:
           type: string
     ConversationResponse:
       type: object
@@ -1703,14 +1714,99 @@ components:
           type: string
       required:
       - confirmName
-    DeletionResponse:
+    DocumentCompleteResponse:
       type: object
       properties:
-        purgeAfter:
+        documentId:
           type: string
-          format: date-time
+          format: uuid
         status:
           type: string
+        versionNo:
+          type: integer
+          format: int32
+    DocumentContentResponse:
+      type: object
+      properties:
+        expiresInSeconds:
+          type: integer
+          format: int64
+        url:
+          type: string
+    DocumentDeletionResponse:
+      type: object
+      properties:
+        affectedFindings:
+          type: integer
+          format: int32
+        status:
+          type: string
+    DocumentListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentView"
+        nextCursor:
+          type: string
+    DocumentRegisterResponse:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        upload:
+          $ref: "#/components/schemas/UploadView"
+        versionNo:
+          type: integer
+          format: int32
+    DocumentStatusResponse:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        errorCode:
+          type: string
+        errorMessage:
+          type: string
+        jobStatus:
+          type: string
+        pageCount:
+          type: integer
+          format: int32
+        stage:
+          type: string
+        status:
+          type: string
+        versionNo:
+          type: integer
+          format: int32
+        warnings:
+          type: array
+          items:
+            type: string
+    DocumentUploadRequest:
+      type: object
+      properties:
+        filename:
+          type: string
+        mimeType:
+          type: string
+        sha256:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+    DocumentVersionResponse:
+      type: object
+      properties:
+        upload:
+          $ref: "#/components/schemas/UploadView"
+        versionNo:
+          type: integer
+          format: int32
     DocumentView:
       type: object
       properties:
@@ -1731,6 +1827,9 @@ components:
         status:
           type: string
         versionNo:
+          type: integer
+          format: int32
+        warningCount:
           type: integer
           format: int32
     ErrorView:
@@ -1996,15 +2095,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentSummary"
-    ListResponse:
-      type: object
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/DocumentView"
-        nextCursor:
-          type: string
     LoginRequest:
       type: object
       properties:
@@ -2220,6 +2310,14 @@ components:
         sources:
           type: integer
           format: int64
+    ProjectDeletionResponse:
+      type: object
+      properties:
+        purgeAfter:
+          type: string
+          format: date-time
+        status:
+          type: string
     ProjectResponse:
       type: object
       properties:
@@ -2249,6 +2347,14 @@ components:
         version:
           type: integer
           format: int64
+    ProjectStatusResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
     RecommendationResponse:
       type: object
       properties:
@@ -2331,14 +2437,13 @@ components:
     RegisterResponse:
       type: object
       properties:
-        documentId:
+        displayName:
+          type: string
+        email:
+          type: string
+        id:
           type: string
           format: uuid
-        upload:
-          $ref: "#/components/schemas/UploadView"
-        versionNo:
-          type: integer
-          format: int32
     RejectRequest:
       type: object
       properties:
@@ -2531,14 +2636,31 @@ components:
       - agentId
       - conversationId
       - input
-    StatusResponse:
+    TimelineEvent:
       type: object
       properties:
-        id:
+        createdAt:
           type: string
-          format: uuid
-        status:
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: {}
+        seq:
+          type: integer
+          format: int32
+        type:
           type: string
+    TimelineResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/TimelineEvent"
+        truncated:
+          type: boolean
+        usage:
+          $ref: "#/components/schemas/UsageView"
     UpdateMeRequest:
       type: object
       properties:
@@ -2581,18 +2703,6 @@ components:
           type: string
           maxLength: 2000
           minLength: 0
-    UploadRequest:
-      type: object
-      properties:
-        filename:
-          type: string
-        mimeType:
-          type: string
-        sha256:
-          type: string
-        sizeBytes:
-          type: integer
-          format: int64
     UploadView:
       type: object
       properties:
@@ -2603,12 +2713,22 @@ components:
           type: string
         url:
           type: string
-    VersionResponse:
+    UsageView:
       type: object
       properties:
-        upload:
-          $ref: "#/components/schemas/UploadView"
-        versionNo:
+        costMicroUsd:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        llmCalls:
+          type: integer
+          format: int32
+        outputTokens:
+          type: integer
+          format: int64
+        toolCalls:
           type: integer
           format: int32
   securitySchemes:

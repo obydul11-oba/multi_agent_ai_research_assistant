@@ -23,7 +23,7 @@ class FakeSource {
 describe("useExecutionEvents", () => {
   it("updates the cached execution, records the stage, and stops at a terminal status", () => {
     const qc = makeQueryClient();
-    qc.setQueryData(keys.execution("e1"), { executionId: "e1", status: "QUEUED" });
+    qc.setQueryData(keys.execution("e1"), { executionId: "e1", projectId: "p1", conversationId: "c1", status: "QUEUED" });
     const invalidate = vi.spyOn(qc, "invalidateQueries");
     let source: FakeSource | undefined;
     const open = (url: string) => (source = new FakeSource(url)) as unknown as EventSource;
@@ -32,17 +32,25 @@ describe("useExecutionEvents", () => {
     });
     expect(source!.url).toBe("/api/v1/executions/e1/events");
 
+    const invalidated = () => invalidate.mock.calls.map(([f]) => JSON.stringify(f?.queryKey));
     act(() => source!.onopen?.());
-    expect(invalidate).toHaveBeenCalledTimes(1);           // resync on (re)connect
+    expect(invalidated()).toEqual([JSON.stringify(keys.execution("e1"))]);   // resync on (re)connect
     act(() => source!.emit("execution.status", { status: "RUNNING" }));
     expect(qc.getQueryData(keys.execution("e1"))).toMatchObject({ status: "RUNNING" });
     act(() => source!.emit("execution.stage", { name: "retrieving_context" }));
     expect(qc.getQueryData(keys.stage("e1"))).toEqual({ name: "retrieving_context" });
     expect(source!.closed).toBe(false);
 
+    act(() => source!.emit("execution.tool", { tool: "knowledge_search", outcome: "OK" }));
+    expect(invalidated().at(-1)).toBe(JSON.stringify(keys.timeline("e1")));
+    invalidate.mockClear();
+
     act(() => source!.emit("execution.status", { status: "COMPLETED" }));
     expect(source!.closed).toBe(true);
-    expect(invalidate).toHaveBeenCalledTimes(2);           // fetch the full result
+    // The full result, the timeline, the project's run lists and the conversation (where the reply lands).
+    expect(invalidated()).toEqual(expect.arrayContaining([
+      JSON.stringify(keys.execution("e1")), JSON.stringify(keys.timeline("e1")),
+      JSON.stringify(["project", "p1", "executions"]), JSON.stringify(keys.messages("c1"))]));
     unmount();
   });
 

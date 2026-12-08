@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,6 +84,17 @@ public class ObjectStore implements AutoCloseable {
             s3.createBucket(b -> b.bucket(props.bucket()));
             log.info("created bucket {}", props.bucket());
         }
+    }
+
+    /**
+     * Lets the web app upload and read objects straight from the browser (Ch.15.3 step 1), from {@code origins} only.
+     * Without a rule SeaweedFS answers any origin.
+     */
+    public void allowBrowserOrigins(List<String> origins) {
+        s3.putBucketCors(b -> b.bucket(props.bucket()).corsConfiguration(c -> c.corsRules(r -> r
+                .allowedOrigins(origins).allowedMethods("GET", "PUT", "HEAD")
+                .allowedHeaders("content-type", "content-length").exposeHeaders("ETag").maxAgeSeconds(600))));
+        log.info("bucket {} accepts browser requests from {}", props.bucket(), origins);
     }
 
     /**

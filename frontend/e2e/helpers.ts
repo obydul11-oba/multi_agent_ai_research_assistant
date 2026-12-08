@@ -30,3 +30,21 @@ export async function expectAccessible(page: Page): Promise<void> {
   const serious = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 }
+
+/** Calls the API from the page, through the web app's proxy, with the session cookie and CSRF token. */
+export async function apiPost<T = Record<string, unknown>>(page: Page, url: string, body: unknown,
+                                                           headers: Record<string, string> = {}): Promise<T> {
+  return page.evaluate(async ({ url, body, headers }) => {
+    const csrf = (await (await fetch("/api/v1/auth/me")).json()).csrfToken as string;
+    const r = await fetch(url, {
+      method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, ...headers },
+    });
+    return r.json();
+  }, { url, body, headers }) as Promise<T>;
+}
+
+export async function newProject(page: Page, name: string): Promise<string> {
+  const p = await apiPost<{ id: string }>(page, "/api/v1/projects", { name, researchTopic: "rice blast detection" });
+  return p.id;
+}

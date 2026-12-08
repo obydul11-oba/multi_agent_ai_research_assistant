@@ -213,6 +213,8 @@ class ExecutionEngine:
                 await self._guard(spec, state["tokens"])
                 at = datetime.now(UTC).isoformat()
                 result = await gateway.invoke(call["call_id"], call["name"], call["arguments"])
+                # Live progress shows the tool's name and outcome only, never its arguments (Ch.20.12).
+                await self.core.emit(spec, "tool", {"tool": call["name"], "outcome": result.get("outcome")})
                 records.append({"tool_id": call["name"], "arguments": call["arguments"], "at": at,
                                 "outcome": result.get("outcome"), "data": result.get("data")})
                 if result.get("outcome") == "OK":

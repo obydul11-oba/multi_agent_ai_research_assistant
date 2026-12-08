@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { Planned } from "@/components/shell/Planned";
+import { Suspense } from "react";
+import { Loading } from "@/components/ui/Status";
+import { ExecutionMonitor } from "@/features/executions/ExecutionMonitor";
 
 export const metadata: Metadata = { title: "Runs" };
 
 export default function Page() {
-  return <Planned title="Runs" purpose="Every agent run in this project, with progress and results." />;
+  return (
+    <Suspense fallback={<Loading />}>
+      <ExecutionMonitor />
+    </Suspense>
+  );
 }

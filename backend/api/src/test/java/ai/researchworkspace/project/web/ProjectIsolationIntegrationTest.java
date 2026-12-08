@@ -62,6 +62,7 @@ class ProjectIsolationIntegrationTest {
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/executions", null),
             new Route(HttpMethod.GET, "/api/v1/executions/{executionId}", null),
             new Route(HttpMethod.GET, "/api/v1/executions/{executionId}/events", null),
+            new Route(HttpMethod.GET, "/api/v1/executions/{executionId}/timeline", null),
             new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/cancel", null),
             new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/answer", "{\"answer\":\"x\"}"),
             new Route(HttpMethod.POST, "/api/v1/executions/{executionId}/resume", null),

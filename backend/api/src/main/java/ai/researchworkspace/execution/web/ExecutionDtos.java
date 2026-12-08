@@ -1,5 +1,6 @@
 package ai.researchworkspace.execution.web;
 
+import ai.researchworkspace.execution.service.ExecutionTimelineService;
 import ai.researchworkspace.execution.domain.Execution;
 import ai.researchworkspace.execution.domain.ExecutionOutput;
 import ai.researchworkspace.execution.service.ExecutionService;
@@ -63,11 +64,25 @@ final class ExecutionDtos {
 
     record AnswerRequest(@NotBlank @Size(max = ExecutionService.ANSWER_MAX) String answer) {}
 
-    record StatusResponse(String status) {}
+    record AnswerAccepted(String status) {}
 
     record ReuseRequest(@NotBlank String decision) {}
 
     record ReuseResponse(String reuseStatus) {}
+
+    record TimelineEvent(int seq, String type, Map<String, Object> payload, Instant createdAt) {}
+
+    record UsageView(int llmCalls, long inputTokens, long outputTokens, int toolCalls, long costMicroUsd) {}
+
+    record TimelineResponse(List<TimelineEvent> events, boolean truncated, UsageView usage) {
+        static TimelineResponse of(ExecutionTimelineService.Timeline t) {
+            var u = t.usage();
+            return new TimelineResponse(t.events().stream()
+                    .map(e -> new TimelineEvent(e.seq(), e.type(), e.payload(), e.createdAt())).toList(),
+                    t.truncated(), new UsageView(u.llmCalls(), u.inputTokens(), u.outputTokens(), u.toolCalls(),
+                            u.costMicroUsd()));
+        }
+    }
 
     record PageResponse<T>(List<T> items, String nextCursor) {}
 

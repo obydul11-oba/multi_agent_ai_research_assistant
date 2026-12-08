@@ -118,6 +118,24 @@ def test_tool_outside_manifest_is_denied_even_if_granted():
     assert [r["outcome"] for r in logs] == ["DENIED", "OK"]
 
 
+class RecordingCore(FakeCore):
+    def __init__(self):
+        self.events = []
+
+    async def emit(self, spec, kind, payload):
+        self.events.append((kind, payload))
+
+
+def test_each_tool_call_is_reported_live_with_its_name_and_outcome_only():
+    core = RecordingCore()
+    call = LLMResponse(tool_calls=[ToolCall(call_id="1", name="web_search", arguments={"query": "secret"}),
+                                   ToolCall(call_id="2", name="knowledge_search", arguments={"query": "secret"})])
+    engine, spec = build(Script(call, final("reached 91.2 percent accuracy on the held-out")), core=core)
+    run(engine.run(spec))
+    assert [p for kind, p in core.events if kind == "tool"] == [
+        {"tool": "web_search", "outcome": "DENIED"}, {"tool": "knowledge_search", "outcome": "OK"}]
+
+
 def test_repair_then_fail():
     engine, spec = build(Script(LLMResponse(text="nope"), LLMResponse(text="still nope")))
     with pytest.raises(AgentError) as e:

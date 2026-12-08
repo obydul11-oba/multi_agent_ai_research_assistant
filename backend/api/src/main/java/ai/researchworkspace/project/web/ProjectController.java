@@ -10,10 +10,10 @@ import ai.researchworkspace.project.service.ProjectService.ProjectDetails;
 import ai.researchworkspace.project.service.ProjectService.ProjectPatch;
 import ai.researchworkspace.project.web.ProjectDtos.CreateProjectRequest;
 import ai.researchworkspace.project.web.ProjectDtos.DeleteProjectRequest;
-import ai.researchworkspace.project.web.ProjectDtos.DeletionResponse;
+import ai.researchworkspace.project.web.ProjectDtos.ProjectDeletionResponse;
 import ai.researchworkspace.project.web.ProjectDtos.PageResponse;
 import ai.researchworkspace.project.web.ProjectDtos.ProjectResponse;
-import ai.researchworkspace.project.web.ProjectDtos.StatusResponse;
+import ai.researchworkspace.project.web.ProjectDtos.ProjectStatusResponse;
 import ai.researchworkspace.project.web.ProjectDtos.UpdateProjectRequest;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -78,22 +78,22 @@ class ProjectController {
     }
 
     @PostMapping("/{projectId}/archive")
-    StatusResponse archive(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId) {
+    ProjectStatusResponse archive(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId) {
         Project p = projects.archive(user.id(), projectId);
-        return new StatusResponse(p.id(), p.status().name());
+        return new ProjectStatusResponse(p.id(), p.status().name());
     }
 
     @PostMapping("/{projectId}/unarchive")
-    StatusResponse unarchive(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId) {
+    ProjectStatusResponse unarchive(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId) {
         Project p = projects.unarchive(user.id(), projectId);
-        return new StatusResponse(p.id(), p.status().name());
+        return new ProjectStatusResponse(p.id(), p.status().name());
     }
 
     @DeleteMapping("/{projectId}")
-    ResponseEntity<DeletionResponse> delete(@AuthenticationPrincipal AuthenticatedUser user,
+    ResponseEntity<ProjectDeletionResponse> delete(@AuthenticationPrincipal AuthenticatedUser user,
                                             @PathVariable UUID projectId,
                                             @Valid @RequestBody DeleteProjectRequest body) {
         ProjectService.Deletion d = projects.delete(user.id(), projectId, body.confirmName());
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(new DeletionResponse(d.status().name(), d.purgeAfter()));
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(new ProjectDeletionResponse(d.status().name(), d.purgeAfter()));
     }
 }

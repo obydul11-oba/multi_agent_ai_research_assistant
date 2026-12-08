@@ -90,7 +90,9 @@ public class DocumentRepository {
     /** Keyset page ordered by created_at DESC, id DESC, with the current version; returns up to {@code limit + 1}. */
     public List<DocumentSummary> list(UUID projectId, Cursor after, int limit) {
         String sql = """
-                SELECT d.id, d.filename, d.status, d.created_at, v.version_no, v.size_bytes, v.page_count
+                SELECT d.id, d.filename, d.status, d.created_at, v.version_no, v.size_bytes, v.page_count,
+                       CASE WHEN jsonb_typeof(v.quality_report->'warnings') = 'array'
+                            THEN jsonb_array_length(v.quality_report->'warnings') ELSE 0 END AS warning_count
                 FROM documents d
                 LEFT JOIN document_versions v ON v.id = d.current_version_id AND v.project_id = d.project_id
                 WHERE d.project_id = :p AND d.deleted_at IS NULL
@@ -103,7 +105,7 @@ public class DocumentRepository {
         return spec.query((rs, i) -> new DocumentSummary(rs.getObject("id", UUID.class), rs.getString("filename"),
                 DocumentStatus.valueOf(rs.getString("status")), rs.getObject("version_no", Integer.class),
                 rs.getObject("size_bytes", Long.class), rs.getObject("page_count", Integer.class),
-                instant(rs, "created_at"))).list();
+                rs.getInt("warning_count"), instant(rs, "created_at"))).list();
     }
 
     public Usage usage(UUID projectId) {

@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { Planned } from "@/components/shell/Planned";
+import { Suspense } from "react";
+import { Loading } from "@/components/ui/Status";
+import { ConversationHistory } from "@/features/conversations/ConversationHistory";
 
 export const metadata: Metadata = { title: "Conversations" };
 
 export default function Page() {
-  return <Planned title="Conversations" purpose="Your threads with each agent." />;
+  return (
+    <Suspense fallback={<Loading />}>
+      <ConversationHistory />
+    </Suspense>
+  );
 }

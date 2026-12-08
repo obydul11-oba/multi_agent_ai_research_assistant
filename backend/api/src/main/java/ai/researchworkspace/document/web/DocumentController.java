@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class DocumentController {
 
-    record UploadRequest(String filename, Long sizeBytes, String mimeType, String sha256) {
+    record DocumentUploadRequest(String filename, Long sizeBytes, String mimeType, String sha256) {
         UploadPolicy.Request toPolicy() {
             return new UploadPolicy.Request(filename, sizeBytes, mimeType, sha256);
         }
@@ -42,34 +42,34 @@ class DocumentController {
         }
     }
 
-    record RegisterResponse(UUID documentId, int versionNo, UploadView upload) {}
+    record DocumentRegisterResponse(UUID documentId, int versionNo, UploadView upload) {}
 
-    record VersionResponse(int versionNo, UploadView upload) {}
+    record DocumentVersionResponse(int versionNo, UploadView upload) {}
 
-    record CompleteResponse(UUID documentId, String status, int versionNo) {}
+    record DocumentCompleteResponse(UUID documentId, String status, int versionNo) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record DocumentView(UUID documentId, String filename, String status, Integer versionNo, Long sizeBytes,
-                        Integer pageCount, Instant createdAt) {
+                        Integer pageCount, Integer warningCount, Instant createdAt) {
         static DocumentView of(DocumentSummary d) {
             return new DocumentView(d.id(), d.filename(), d.status().name(), d.versionNo(), d.sizeBytes(),
-                    d.pageCount(), d.createdAt());
+                    d.pageCount(), d.warningCount(), d.createdAt());
         }
     }
 
-    record ListResponse(List<DocumentView> items, String nextCursor) {}
+    record DocumentListResponse(List<DocumentView> items, String nextCursor) {}
 
-    record StatusResponse(UUID documentId, String status, Integer versionNo, String stage, String jobStatus,
+    record DocumentStatusResponse(UUID documentId, String status, Integer versionNo, String stage, String jobStatus,
                           String errorCode, String errorMessage, Integer pageCount, List<String> warnings) {
-        static StatusResponse of(DocumentService.Status s) {
-            return new StatusResponse(s.documentId(), s.status().name(), s.versionNo(), s.stage(), s.jobStatus(),
+        static DocumentStatusResponse of(DocumentService.Status s) {
+            return new DocumentStatusResponse(s.documentId(), s.status().name(), s.versionNo(), s.stage(), s.jobStatus(),
                     s.errorCode(), s.errorMessage(), s.pageCount(), s.warnings());
         }
     }
 
-    record ContentResponse(String url, long expiresInSeconds) {}
+    record DocumentContentResponse(String url, long expiresInSeconds) {}
 
-    record DeletionResponse(String status, int affectedFindings) {}
+    record DocumentDeletionResponse(String status, int affectedFindings) {}
 
     private final DocumentService documents;
 
@@ -78,55 +78,55 @@ class DocumentController {
     }
 
     @PostMapping("/api/v1/projects/{projectId}/documents")
-    ResponseEntity<RegisterResponse> register(@AuthenticationPrincipal AuthenticatedUser user,
-                                              @PathVariable UUID projectId, @RequestBody UploadRequest body) {
+    ResponseEntity<DocumentRegisterResponse> register(@AuthenticationPrincipal AuthenticatedUser user,
+                                              @PathVariable UUID projectId, @RequestBody DocumentUploadRequest body) {
         var r = documents.register(user.id(), projectId, body.toPolicy());
         return ResponseEntity.created(URI.create("/api/v1/projects/" + projectId + "/documents/" + r.documentId()))
-                .body(new RegisterResponse(r.documentId(), r.versionNo(), UploadView.of(r.upload())));
+                .body(new DocumentRegisterResponse(r.documentId(), r.versionNo(), UploadView.of(r.upload())));
     }
 
     @PostMapping("/api/v1/projects/{projectId}/documents/{documentId}/versions")
-    ResponseEntity<VersionResponse> registerVersion(@AuthenticationPrincipal AuthenticatedUser user,
+    ResponseEntity<DocumentVersionResponse> registerVersion(@AuthenticationPrincipal AuthenticatedUser user,
                                                     @PathVariable UUID projectId, @PathVariable UUID documentId,
-                                                    @RequestBody UploadRequest body) {
+                                                    @RequestBody DocumentUploadRequest body) {
         var r = documents.registerVersion(user.id(), projectId, documentId, body.toPolicy());
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new VersionResponse(r.versionNo(), UploadView.of(r.upload())));
+                .body(new DocumentVersionResponse(r.versionNo(), UploadView.of(r.upload())));
     }
 
     @PostMapping("/api/v1/projects/{projectId}/documents/{documentId}/complete")
-    ResponseEntity<CompleteResponse> complete(@AuthenticationPrincipal AuthenticatedUser user,
+    ResponseEntity<DocumentCompleteResponse> complete(@AuthenticationPrincipal AuthenticatedUser user,
                                               @PathVariable UUID projectId, @PathVariable UUID documentId) {
         var c = documents.complete(user.id(), projectId, documentId);
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(new CompleteResponse(c.documentId(), c.status().name(), c.versionNo()));
+                .body(new DocumentCompleteResponse(c.documentId(), c.status().name(), c.versionNo()));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/documents")
-    ListResponse list(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
+    DocumentListResponse list(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
                       @RequestParam(required = false) String cursor, @RequestParam(required = false) Integer limit) {
         Page<DocumentSummary> page = documents.list(user.id(), projectId, cursor, limit);
-        return new ListResponse(page.items().stream().map(DocumentView::of).toList(), page.nextCursor());
+        return new DocumentListResponse(page.items().stream().map(DocumentView::of).toList(), page.nextCursor());
     }
 
     @GetMapping("/api/v1/projects/{projectId}/documents/{documentId}/status")
-    StatusResponse status(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
+    DocumentStatusResponse status(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
                           @PathVariable UUID documentId) {
-        return StatusResponse.of(documents.status(user.id(), projectId, documentId));
+        return DocumentStatusResponse.of(documents.status(user.id(), projectId, documentId));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/documents/{documentId}/content")
-    ContentResponse content(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
+    DocumentContentResponse content(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
                             @PathVariable UUID documentId, @RequestParam(required = false) Integer version) {
         PresignedUrl u = documents.content(user.id(), projectId, documentId, version);
-        return new ContentResponse(u.url(), u.expiresInSeconds());
+        return new DocumentContentResponse(u.url(), u.expiresInSeconds());
     }
 
     @DeleteMapping("/api/v1/projects/{projectId}/documents/{documentId}")
-    ResponseEntity<DeletionResponse> delete(@AuthenticationPrincipal AuthenticatedUser user,
+    ResponseEntity<DocumentDeletionResponse> delete(@AuthenticationPrincipal AuthenticatedUser user,
                                             @PathVariable UUID projectId, @PathVariable UUID documentId) {
         var d = documents.delete(user.id(), projectId, documentId);
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(new DeletionResponse(d.status().name(), d.affectedFindings()));
+                .body(new DocumentDeletionResponse(d.status().name(), d.affectedFindings()));
     }
 }

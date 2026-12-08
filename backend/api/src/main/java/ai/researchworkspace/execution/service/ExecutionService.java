@@ -248,8 +248,8 @@ public class ExecutionService {
 
     /** Execution history of a project (Ch.20.7), newest first. */
     @Transactional(readOnly = true)
-    public Page<Execution> list(UUID userId, UUID projectId, String agentId, String status, String cursor,
-                                Integer limit) {
+    public Page<Execution> list(UUID userId, UUID projectId, String agentId, String status, UUID conversationId,
+                                String cursor, Integer limit) {
         access.require(userId, projectId, ProjectRole.VIEWER);
         ExecutionStatus s = null;
         if (status != null && !status.isBlank()) {
@@ -260,7 +260,8 @@ public class ExecutionService {
             }
         }
         int size = Page.limit(limit);
-        List<Execution> rows = executions.list(projectId, blankToNull(agentId), s, Cursor.decode(cursor), size);
+        List<Execution> rows = executions.list(projectId, blankToNull(agentId), s, conversationId,
+                Cursor.decode(cursor), size);
         if (rows.size() <= size) {
             return new Page<>(rows, null);
         }

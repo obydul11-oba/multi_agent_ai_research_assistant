@@ -148,6 +148,10 @@ class IngestionIntegrationTest {
         mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/documents/" + doc + "/status")))
                 .andExpect(jsonPath("$.status").value("PARTIAL"))
                 .andExpect(jsonPath("$.warnings[0]").value("2 pages have no extractable text"));
+        // The library lists how many warnings each document has (Ch.21.2 #8 "Partial extraction").
+        mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/documents")))
+                .andExpect(jsonPath("$.items[0].documentId").value(doc.toString()))
+                .andExpect(jsonPath("$.items[0].warningCount").value(1));
     }
 
     @Test

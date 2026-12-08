@@ -5,6 +5,7 @@ import ai.researchworkspace.execution.domain.Attempt;
 import ai.researchworkspace.execution.domain.Execution;
 import ai.researchworkspace.execution.domain.ExecutionOutput;
 import ai.researchworkspace.execution.domain.ExecutionStatus;
+import ai.researchworkspace.execution.domain.ExecutionUsage;
 import ai.researchworkspace.execution.domain.ReusableOutput;
 import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
 import ai.researchworkspace.execution.domain.WorkerReports.Usage;
@@ -85,6 +86,22 @@ public class ExecutionRepository {
                 """).param("c", conversationId).query(Boolean.class).single();
     }
 
+    /** Model and tool spend of one execution over all its attempts. */
+    public ExecutionUsage usage(UUID executionId) {
+        return jdbc.sql("""
+                SELECT (SELECT count(*) FROM llm_usage WHERE execution_id = :e) AS llm_calls,
+                       (SELECT coalesce(sum(input_tokens), 0) FROM llm_usage WHERE execution_id = :e) AS input_tokens,
+                       (SELECT coalesce(sum(output_tokens), 0) FROM llm_usage WHERE execution_id = :e) AS output_tokens,
+                       (SELECT count(*) FROM tool_execution_logs WHERE execution_id = :e) AS tool_calls,
+                       (SELECT coalesce(sum(cost_micro_usd), 0) FROM llm_usage WHERE execution_id = :e)
+                     + (SELECT coalesce(sum(cost_micro_usd), 0) FROM tool_execution_logs WHERE execution_id = :e)
+                       AS cost
+                """).param("e", executionId)
+                .query((rs, n) -> new ExecutionUsage(rs.getInt("llm_calls"), rs.getLong("input_tokens"),
+                        rs.getLong("output_tokens"), rs.getInt("tool_calls"), rs.getLong("cost")))
+                .single();
+    }
+
     /** LLM spend of the user since the start of the current UTC day, in micro-USD. */
     public long costTodayMicroUsd(UUID userId) {
         return jdbc.sql("""
@@ -141,10 +158,14 @@ public class ExecutionRepository {
     }
 
     /** Execution history of a project, keyset by created_at DESC, id DESC; up to {@code limit + 1} rows. */
-    public List<Execution> list(UUID projectId, String agentId, ExecutionStatus status, Cursor after, int limit) {
+    public List<Execution> list(UUID projectId, String agentId, ExecutionStatus status, UUID conversationId,
+                                Cursor after, int limit) {
         StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM agent_executions WHERE project_id = :p");
         if (agentId != null) {
             sql.append(" AND agent_id = :a");
+        }
+        if (conversationId != null) {
+            sql.append(" AND conversation_id = :c");
         }
         if (status != null) {
             sql.append(" AND status = :s");
@@ -159,6 +180,9 @@ public class ExecutionRepository {
         }
         if (status != null) {
             spec = spec.param("s", status.name());
+        }
+        if (conversationId != null) {
+            spec = spec.param("c", conversationId);
         }
         if (after != null) {
             spec = spec.param("at", after.at().atOffset(ZoneOffset.UTC)).param("id", after.id());

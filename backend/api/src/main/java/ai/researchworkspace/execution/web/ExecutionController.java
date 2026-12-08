@@ -1,5 +1,7 @@
 package ai.researchworkspace.execution.web;
 
+import ai.researchworkspace.execution.service.ExecutionTimelineService;
+import ai.researchworkspace.execution.web.ExecutionDtos.TimelineResponse;
 import ai.researchworkspace.auth.domain.AuthenticatedUser;
 import ai.researchworkspace.common.domain.Page;
 import ai.researchworkspace.execution.domain.Execution;
@@ -15,7 +17,7 @@ import ai.researchworkspace.execution.web.ExecutionDtos.PageResponse;
 import ai.researchworkspace.execution.web.ExecutionDtos.ReuseRequest;
 import ai.researchworkspace.execution.web.ExecutionDtos.ReuseResponse;
 import ai.researchworkspace.execution.web.ExecutionDtos.StartExecutionRequest;
-import ai.researchworkspace.execution.web.ExecutionDtos.StatusResponse;
+import ai.researchworkspace.execution.web.ExecutionDtos.AnswerAccepted;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.UUID;
@@ -33,9 +35,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class ExecutionController {
     private final ExecutionService executions;
+    private final ExecutionTimelineService timelines;
 
-    ExecutionController(ExecutionService executions) {
+    ExecutionController(ExecutionService executions, ExecutionTimelineService timelines) {
         this.executions = executions;
+        this.timelines = timelines;
+    }
+
+    /** Stored events and spend of a run, for the execution monitor (Ch.21.2 #10). */
+    @GetMapping("/api/v1/executions/{executionId}/timeline")
+    TimelineResponse timeline(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID executionId) {
+        return TimelineResponse.of(timelines.timeline(user.id(), executionId));
     }
 
     @PostMapping("/api/v1/projects/{projectId}/executions")
@@ -53,9 +63,10 @@ class ExecutionController {
     PageResponse<ExecutionSummary> list(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID projectId,
                                         @RequestParam(required = false) String agentId,
                                         @RequestParam(required = false) String status,
+                                        @RequestParam(required = false) UUID conversationId,
                                         @RequestParam(required = false) String cursor,
                                         @RequestParam(required = false) Integer limit) {
-        Page<Execution> page = executions.list(user.id(), projectId, agentId, status, cursor, limit);
+        Page<Execution> page = executions.list(user.id(), projectId, agentId, status, conversationId, cursor, limit);
         return new PageResponse<>(page.items().stream().map(ExecutionSummary::of).toList(), page.nextCursor());
     }
 
@@ -73,10 +84,10 @@ class ExecutionController {
     }
 
     @PostMapping("/api/v1/executions/{executionId}/answer")
-    ResponseEntity<StatusResponse> answer(@AuthenticationPrincipal AuthenticatedUser user,
+    ResponseEntity<AnswerAccepted> answer(@AuthenticationPrincipal AuthenticatedUser user,
                                           @PathVariable UUID executionId, @Valid @RequestBody AnswerRequest body) {
         Execution e = executions.answer(user.id(), executionId, body.answer());
-        return ResponseEntity.accepted().body(new StatusResponse(e.status().name()));
+        return ResponseEntity.accepted().body(new AnswerAccepted(e.status().name()));
     }
 
     @PostMapping("/api/v1/executions/{executionId}/resume")

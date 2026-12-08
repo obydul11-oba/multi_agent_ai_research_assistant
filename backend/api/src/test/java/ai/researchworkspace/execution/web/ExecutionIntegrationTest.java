@@ -117,6 +117,17 @@ class ExecutionIntegrationTest {
         internal(post(cb(id, 1, "events")).header(GRANT, grant).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"type\":\"execution.status\",\"data\":{\"status\":\"COMPLETED\"}}"))
                 .andExpect(status().isBadRequest());
+        // A tool event keeps the tool's name and outcome only (Ch.20.12), whatever else the worker sends.
+        internal(post(cb(id, 1, "events")).header(GRANT, grant).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"type\":\"execution.tool\",\"data\":{\"tool\":\"test_search\",\"outcome\":\"OK\","
+                        + "\"arguments\":{\"query\":\"secret\"}}}"))
+                .andExpect(status().isCreated());
+        internal(post(cb(id, 1, "events")).header(GRANT, grant).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"type\":\"execution.tool\",\"data\":{\"outcome\":\"OK\"}}"))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.sql("SELECT payload::text FROM execution_events WHERE execution_id = :e AND "
+                        + "event_type = 'execution.tool'").param("e", id).query(String.class).single())
+                .contains("test_search").doesNotContain("secret");
         String log = "{\"items\":[{\"callId\":\"c1\",\"toolId\":\"test_search\",\"outcome\":\"OK\","
                 + "\"argsRedacted\":{\"query\":\"x\"},\"latencyMs\":12}]}";
         internal(post(cb(id, 1, "tool-logs")).header(GRANT, grant).contentType(MediaType.APPLICATION_JSON).content(log))
@@ -162,6 +173,23 @@ class ExecutionIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].executionId").value(id.toString()));
         mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/executions?status=BOGUS")))
                 .andExpect(status().isBadRequest());
+        mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/executions?conversationId=" + conversationId)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].executionId").value(id.toString()));
+        mvc.perform(owner.apply(get("/api/v1/projects/" + projectId + "/executions?conversationId=" + UUID.randomUUID())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        // Timeline and spend for the execution monitor (Ch.21.2 #10).
+        mvc.perform(owner.apply(get("/api/v1/executions/" + id + "/timeline"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.events.length()").value(6))
+                .andExpect(jsonPath("$.events[4].payload.tool").value("test_search"))
+                .andExpect(jsonPath("$.events[3].type").value("execution.stage"))
+                .andExpect(jsonPath("$.events[3].payload.name").value("retrieving_context"))
+                .andExpect(jsonPath("$.truncated").value(false))
+                .andExpect(jsonPath("$.usage.llmCalls").value(1))
+                .andExpect(jsonPath("$.usage.inputTokens").value(300))
+                .andExpect(jsonPath("$.usage.outputTokens").value(200))
+                .andExpect(jsonPath("$.usage.toolCalls").value(1));
+        SignedIn stranger = TestUsers.signUp(mvc, "exec-stranger");
+        mvc.perform(stranger.apply(get("/api/v1/executions/" + id + "/timeline"))).andExpect(status().isNotFound());
         mvc.perform(owner.apply(post("/api/v1/executions/" + id + "/output/reuse"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reuseStatus").value("APPROVED"));
@@ -172,7 +200,7 @@ class ExecutionIntegrationTest {
         assertThat(jdbc.sql("SELECT event_type || ':' || coalesce(payload->>'status', payload->>'name', '') FROM execution_events WHERE execution_id = :e ORDER BY seq")
                 .param("e", id).query(String.class).list()).containsExactly(
                 "execution.status:CREATED", "execution.status:QUEUED", "execution.status:RUNNING",
-                "execution.stage:retrieving_context", "execution.status:COMPLETED");
+                "execution.stage:retrieving_context", "execution.tool:", "execution.status:COMPLETED");
         MvcResult sse = mvc.perform(owner.apply(get("/api/v1/executions/" + id + "/events"))
                         .accept(MediaType.TEXT_EVENT_STREAM).header("Last-Event-ID", "2"))
                 .andExpect(request().asyncStarted()).andReturn();
@@ -180,7 +208,7 @@ class ExecutionIntegrationTest {
         String stream = sse.getResponse().getContentAsString();
         assertThat(stream).doesNotContain("id:1\n").doesNotContain("id:2\n")
                 .contains("id:3\nevent:execution.status\ndata: {\"status\":\"RUNNING\"")
-                .contains("event:execution.stage").contains("id:5\nevent:execution.status");
+                .contains("event:execution.stage").contains("id:6\nevent:execution.status");
         assertThat(sse.getResponse().getHeader("X-Accel-Buffering")).isEqualTo("no");
     }
 

@@ -1,8 +1,14 @@
 import type { Metadata } from "next";
-import { Planned } from "@/components/shell/Planned";
+import { Suspense } from "react";
+import { Loading } from "@/components/ui/Status";
+import { AgentDirectory } from "@/features/agents/AgentDirectory";
 
 export const metadata: Metadata = { title: "Agents" };
 
 export default function Page() {
-  return <Planned title="Agents" purpose="The agents you can run in this project, with what they need." />;
+  return (
+    <Suspense fallback={<Loading />}>
+      <AgentDirectory />
+    </Suspense>
+  );
 }

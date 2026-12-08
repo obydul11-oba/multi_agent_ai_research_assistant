@@ -31,6 +31,9 @@ class StorageStartup {
         }
         try {
             store.ensureBucket();
+            if (!props.corsOrigins().isEmpty()) {
+                store.allowBrowserOrigins(props.corsOrigins());
+            }
         } catch (RuntimeException e) {
             log.warn("object storage at {} is not reachable: {}", props.endpoint(), e.toString());
         }
