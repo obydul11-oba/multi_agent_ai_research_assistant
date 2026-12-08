@@ -1,5 +1,6 @@
 package ai.researchworkspace.agent.repository;
 
+import ai.researchworkspace.agent.domain.Embeddings;
 import ai.researchworkspace.agent.domain.IntentCall;
 import ai.researchworkspace.agent.domain.RuntimeProperties;
 import ai.researchworkspace.common.repository.CoreKeys;
@@ -11,6 +12,8 @@ import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -65,6 +68,35 @@ public class AgentRuntimeClient {
             return Optional.empty();
         } catch (Exception e) {   // connect refused, timeout, unreadable body
             log.warn("intent analysis unavailable ({}); using the rules fallback", e.getClass().getSimpleName());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Query vectors from the runtime's embedding model (Ch.19.4). Empty when the runtime is down, slow or answers
+     * with an error: search then falls back to lexical ranking and says so (Ch.20.11, Ch.23.8).
+     */
+    public Optional<Embeddings> embed(List<String> texts) {
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(props.baseUrl() + "/internal/v1/embeddings"))
+                    .timeout(props.readTimeout())
+                    .header("Authorization", "Bearer " + serviceToken())
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(Map.of("texts", texts))))
+                    .build();
+            HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            if (res.statusCode() != 200) {
+                log.warn("embeddings answered {}; searching lexically", res.statusCode());
+                return Optional.empty();
+            }
+            Embeddings e = json.readValue(res.body(), Embeddings.class);
+            return e == null || e.vectors() == null || e.vectors().size() != texts.size() ? Optional.empty()
+                    : Optional.of(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        } catch (Exception e) {
+            log.warn("embeddings unavailable ({}); searching lexically", e.getClass().getSimpleName());
             return Optional.empty();
         }
     }

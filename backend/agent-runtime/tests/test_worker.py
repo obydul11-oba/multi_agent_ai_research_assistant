@@ -1,5 +1,6 @@
 """Worker behaviour (Ch.11.10, Ch.13.3, Ch.19.7; Workflows C, F, G of Ch.27) against fakes of the Core and the stream."""
 import asyncio
+import json
 import time
 
 import pytest
@@ -59,6 +60,17 @@ class FakeClient:
 
     async def event(self, spec, grant, event_type, data):
         self.events.append((event_type, data))
+
+    context_reply: dict = {}
+    summaries: list = []
+
+    async def context(self, spec, grant):
+        assert grant == "grant"
+        return self.context_reply
+
+    async def conversation_summary(self, spec, grant, through_seq, summary):
+        self.summaries.append((through_seq, summary))
+        return True
 
     async def heartbeat(self, spec, grant):
         self.beats += 1
@@ -136,13 +148,21 @@ def run(c):
 
 def test_completed_run_is_delivered_with_its_context_then_acknowledged():
     client, queue = FakeClient(claim()), FakeQueue()
-    run(worker(client, Script(final(QUOTE)), queue).handle(command()))
+    judge = LLMResponse(text=json.dumps({"verdicts": [{"claim_index": 0, "evidence_index": 0,
+                                                        "verdict": "SUPPORTS"}]}))
+    run(worker(client, Script(final(QUOTE), judge), queue).handle(command()))
     [result] = client.results
     assert result["status"] == "COMPLETED"
     assert result["output"]["claims"][0]["finding_type"] == "SUPPORTED"
-    assert result["contextManifest"] == {"chunkIds": ["c1"]}
-    assert client.stages() == ["retrieving_context", "reasoning"]
-    assert client.usage_items and client.usage_items[0]["purpose"] == "agent"
+    manifest = result["contextManifest"]
+    assert manifest["chunkIds"] == ["c1"] and manifest["retrieval"] == "LEXICAL"
+    assert result["evidenceChecks"] == [{"claimIndex": 0, "evidenceIndex": 0, "verdict": "SUPPORTS",
+                                         "verifier": {"method": "llm-judge", "model_alias": "fast",
+                                                      "numeric": "ok"}}]
+    # Lexical-only retrieval is stated as a limitation of the output (Ch.8.2).
+    assert any("full-text search only" in x for x in result["output"]["limitations"])
+    assert client.stages() == ["retrieving_context", "reasoning", "verifying_evidence"]
+    assert [u["purpose"] for u in client.usage_items] == ["agent", "verification"]
     assert queue.acked == ["1-0"]
 
 

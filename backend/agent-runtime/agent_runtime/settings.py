@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     command_group: str = "agent-workers"
     dead_letter_stream: str = "rw:agent-commands:dead"
 
+    # ---- Evidence verification (Ch.24.3-24.4): one fast-alias judge call per completed run ----
+    verification_enabled: bool = True
+
     # ---- Embeddings (Ch.15.4, Ch.23.2) ----
     embedding_provider: Literal["fake", "bge-m3"] = "fake"
     embedding_model: str = "BAAI/bge-m3"                       # bge-m3 only; fake records "fake-hash-1024-v1"

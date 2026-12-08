@@ -7,8 +7,13 @@ Additions to the tested code, both additive:
 - an assistant message keeps the provider's native content (``raw_content``) so it can be sent back unchanged;
 - ``usage_log`` receives one record per LLM call for ``llm_usage`` accounting (Ch.13.1 step 8);
 - a completed result also lists the chunk ids given to the model (``context_chunk_ids``, the context manifest).
-The entailment verification node (Ch.24) is added in Phase 5 (U11), between validate and the end.
+
+U11 (Phase 5): ``retrieve`` also reads the project's knowledge from the Core (header, notes, approved findings and
+outputs, conversation), folds older messages into the rolling summary, and fits everything to the Ch.8.2 budgets;
+the result carries the full ``context_manifest``. With an ``EvidenceChecker`` a ``check`` node runs after
+``validate``: entailment and numeric verdicts per quote (Ch.24.3-24.4), returned as ``evidence_checks``.
 """
+import logging
 import json
 import time
 from typing import Any, Protocol, TypedDict
@@ -20,6 +25,9 @@ from pydantic import ValidationError
 
 from agent_runtime.agents.base import BaseAgent
 from agent_runtime.errors import AgentError, ErrorClass
+from agent_runtime.knowledge.context import assemble
+from agent_runtime.knowledge.summary import summarise
+from agent_runtime.knowledge.verification import EvidenceChecker
 from agent_runtime.llm.gateway import LLMGateway
 from agent_runtime.registry.agent_registry import AgentRegistry
 from agent_runtime.schemas.common import ExecutionSpec, Passage
@@ -30,9 +38,16 @@ ASK_USER = {"name": "ask_user", "description": "Ask the researcher one blocking 
                            "required": ["question"]}}
 
 
+log = logging.getLogger(__name__)
+
+
 class CoreApi(Protocol):
-    """Client of the Spring Boot internal API."""
+    """Client of the Spring Boot internal API. ``lexical_only`` is true after a search that had no query vectors."""
+    lexical_only: bool
+
     async def search_knowledge(self, spec: ExecutionSpec, queries: list[str]) -> list[Passage]: ...
+    async def project_context(self, spec: ExecutionSpec) -> dict | None: ...
+    async def save_conversation_summary(self, spec: ExecutionSpec, through_seq: int, summary: str) -> bool: ...
     async def emit(self, spec: ExecutionSpec, event_type: str, payload: dict) -> None: ...
     async def cancel_requested(self, spec: ExecutionSpec) -> bool: ...
 
@@ -47,15 +62,18 @@ class State(TypedDict, total=False):
     tokens: int
     output: dict
     notes: list[str]
+    manifest: dict
+    limitations: list[str]
+    evidence_checks: list[dict]
 
 
 class ExecutionEngine:
     def __init__(self, agents: AgentRegistry, tools: ToolRegistry, llm: LLMGateway,
                  core: CoreApi, checkpointer: BaseCheckpointSaver, tool_log=lambda r: None,
-                 usage_log=lambda r: None):
+                 usage_log=lambda r: None, checker: EvidenceChecker | None = None):
         self.agents, self.tools, self.llm = agents, tools, llm
         self.core, self.checkpointer, self.tool_log = core, checkpointer, tool_log
-        self.usage_log = usage_log
+        self.usage_log, self.checker = usage_log, checker
 
     async def _guard(self, spec: ExecutionSpec, tokens: int) -> None:
         if await self.core.cancel_requested(spec):
@@ -74,8 +92,12 @@ class ExecutionEngine:
             found = await self.core.search_knowledge(spec, agent.retrieval_queries(data))
             if not found:
                 raise AgentError(ErrorClass.INPUT, "NO_CONTEXT", "no readable passages found")
-            return {"passages": [p.model_dump() for p in found],
-                    "messages": agent.build_messages(data, found)}
+            context = await self.core.project_context(spec)
+            summary, through = await self._summary(spec, context)
+            ctx = assemble(context, found, summary, through, getattr(self.core, "lexical_only", False))
+            return {"passages": [p.model_dump() for p in ctx.passages], "manifest": ctx.manifest,
+                    "limitations": ctx.limitations,
+                    "messages": agent.build_messages(data, ctx.passages, ctx.block())}
 
         async def model(state: State) -> State:
             await self._guard(spec, state.get("tokens", 0))
@@ -139,11 +161,21 @@ class ExecutionEngine:
                 return {"messages": state["messages"] + [fix], "repairs": state.get("repairs", 0) + 1}
             passages = [Passage.model_validate(p) for p in state["passages"]]
             checked, notes = agent.verify(parsed, passages)
+            extra = [x for x in state.get("limitations", []) if x not in checked.limitations]
+            if extra:
+                checked = checked.model_copy(update={"limitations": checked.limitations + extra})
             return {"output": checked.model_dump(mode="json"), "notes": notes}
+
+        async def check(state: State) -> State:
+            await self.core.emit(spec, "stage", {"name": "verifying_evidence"})
+            parsed = agent.output_model.model_validate(state["output"])
+            checked, checks, notes = await self.checker.check(parsed, spec.execution_id, spec.attempt_no)
+            return {"output": checked.model_dump(mode="json"), "evidence_checks": checks,
+                    "notes": state.get("notes", []) + notes}
 
         g = StateGraph(State)
         for name, fn in [("retrieve", retrieve), ("model", model), ("tools", run_tools),
-                         ("ask", ask), ("validate", validate)]:
+                         ("ask", ask), ("validate", validate), ("check", check)]:
             g.add_node(name, fn)
         g.add_edge(START, "retrieve")
         g.add_edge("retrieve", "model")
@@ -151,8 +183,26 @@ class ExecutionEngine:
                                 ["tools", "validate"])
         g.add_edge("tools", "ask")
         g.add_edge("ask", "model")
-        g.add_conditional_edges("validate", lambda s: END if "output" in s else "model", [END, "model"])
+        done = "check" if self.checker is not None else END
+        g.add_conditional_edges("validate", lambda s: done if "output" in s else "model", [done, "model"])
+        g.add_edge("check", END)
         return g.compile(checkpointer=self.checkpointer)
+
+    async def _summary(self, spec: ExecutionSpec, context: dict | None) -> tuple[str | None, int | None]:
+        """Folds messages older than the recent ones into the rolling summary and stores it (Ch.8.2)."""
+        conv = (context or {}).get("conversation") or {}
+        pending = conv.get("pending") or []
+        if not pending:
+            return None, None
+        try:
+            text = await summarise(self.llm, conv.get("summary") or "", pending, self.usage_log,
+                                   spec.execution_id, spec.attempt_no)
+        except Exception:
+            log.warning("conversation summary failed for %s; keeping the old one", spec.execution_id, exc_info=True)
+            return None, None
+        through = max(int(m.get("seq", 0)) for m in pending)
+        await self.core.save_conversation_summary(spec, through, text)
+        return text, through
 
     async def run(self, spec: ExecutionSpec, user_answer: str | None = None) -> dict:
         agent = self.agents.resolve(spec.agent_id, spec.agent_version, spec.manifest_sha256)
@@ -174,4 +224,6 @@ class ExecutionEngine:
             return {"status": "WAITING_FOR_USER", "question": result["__interrupt__"][0].value}
         return {"status": "COMPLETED", "output": result["output"],
                 "validation_notes": result["notes"], "tokens": result["tokens"],
-                "context_chunk_ids": [p["chunk_id"] for p in result.get("passages", [])]}
+                "context_chunk_ids": [p["chunk_id"] for p in result.get("passages", [])],
+                "context_manifest": result.get("manifest") or {},
+                "evidence_checks": result.get("evidence_checks", [])}

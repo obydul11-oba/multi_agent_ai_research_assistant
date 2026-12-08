@@ -6,6 +6,7 @@ import ai.researchworkspace.common.domain.Cursor;
 import ai.researchworkspace.common.domain.ErrorCodes;
 import ai.researchworkspace.common.domain.Page;
 import ai.researchworkspace.conversation.domain.Conversation;
+import ai.researchworkspace.conversation.domain.ConversationContext;
 import ai.researchworkspace.conversation.domain.Message;
 import ai.researchworkspace.conversation.domain.SeqCursor;
 import ai.researchworkspace.conversation.repository.ConversationRepository;
@@ -124,6 +125,31 @@ public class ConversationService {
                                        UUID executionId) {
         String text = content.length() > Message.CONTENT_MAX ? content.substring(0, Message.CONTENT_MAX) : content;
         return conversations.append(projectId, conversationId, author, null, text, List.of(), executionId);
+    }
+
+    /**
+     * The conversation part of an execution's context (Ch.8.2): summary, the last {@code recent} messages verbatim,
+     * and up to {@code pendingMax} older messages the summary does not cover yet. The caller has checked access.
+     */
+    @Transactional(readOnly = true)
+    public ConversationContext contextForExecution(UUID conversationId, int recent, int pendingMax) {
+        var summary = conversations.summary(conversationId)
+                .orElseThrow(() -> ApiException.notFound("Conversation not found"));
+        List<Message> last = conversations.lastMessages(conversationId, recent);
+        long firstRecent = last.isEmpty() ? Long.MAX_VALUE : last.getFirst().seq();
+        List<Message> pending = conversations.between(conversationId, summary.getValue(), firstRecent, pendingMax);
+        return new ConversationContext(summary.getKey(), summary.getValue(), last, pending);
+    }
+
+    /**
+     * Stores a rolling summary written by the runtime. Only moves forward; returns false if {@code throughSeq} is not
+     * beyond the stored one (a concurrent run got there first) or past the last message.
+     */
+    @Transactional
+    public boolean saveSummary(UUID conversationId, long throughSeq, String summary) {
+        String text = summary.length() > ConversationContext.SUMMARY_MAX
+                ? summary.substring(0, ConversationContext.SUMMARY_MAX) : summary;
+        return conversations.saveSummary(conversationId, throughSeq, text);
     }
 
     private Conversation own(UUID userId, UUID conversationId, ProjectRole minimum, boolean write) {

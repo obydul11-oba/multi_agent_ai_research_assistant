@@ -115,7 +115,7 @@ class IngestionIntegrationTest {
         assertThat(found).extracting(Passage::text).anyMatch(c -> c.startsWith("The detector"))
                 .noneMatch(c -> c.startsWith("Smith"));
         // The stored vector is used by semantic search.
-        List<Passage> semantic = knowledge.search(projectId, null, List.of("zzz unmatched words"),
+        List<Passage> semantic = knowledge.search(projectId, null, null, List.of("zzz unmatched words"),
                 List.of(vector(2)), MODEL, 5);
         assertThat(semantic).extracting(Passage::text).anyMatch(c -> c.startsWith("The detector"));
 
@@ -366,7 +366,7 @@ class IngestionIntegrationTest {
     }
 
     List<Passage> search(String query) {
-        return knowledge.search(projectId, null, List.of(query), null, null, 10);
+        return knowledge.search(projectId, null, null, List.of(query), null, null, 10);
     }
 
     String one(String sql) {

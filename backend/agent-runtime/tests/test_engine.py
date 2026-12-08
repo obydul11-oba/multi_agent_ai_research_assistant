@@ -53,6 +53,12 @@ class FakeCore:
     async def cancel_requested(self, spec):
         return self.cancelled
 
+    async def project_context(self, spec):
+        return None
+
+    async def save_conversation_summary(self, spec, through_seq, summary):
+        return True
+
 
 class Script:
     def __init__(self, *replies):

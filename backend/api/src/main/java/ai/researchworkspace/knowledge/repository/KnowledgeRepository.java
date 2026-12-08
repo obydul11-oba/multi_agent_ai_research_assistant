@@ -1,15 +1,19 @@
 package ai.researchworkspace.knowledge.repository;
 
+import ai.researchworkspace.knowledge.domain.ChunkFacts;
+import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.domain.Passage;
 import java.util.Collection;
 import java.util.List;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** Data layer for the Knowledge Hub tables. Checks, passage search and the document links; the hub arrives in U11. */
+/** Data layer for passages and the document links of the Knowledge Hub (findings: FindingRepository). */
 @Repository
 public class KnowledgeRepository {
     private final JdbcClient jdbc;
@@ -33,17 +37,29 @@ public class KnowledgeRepository {
     }
 
     /**
+     * The OR-query of a text's lexemes ({@code 'rice' | 'blast'}), or null when the text has none (only stop words).
+     * Any-term matching lets a natural-language question still find passages (deviation D24).
+     */
+    public String orQuery(String text) {
+        return jdbc.sql("""
+                SELECT string_agg(quote_literal(l), ' | ')
+                FROM unnest(tsvector_to_array(to_tsvector('english', :t))) l
+                """).param("t", text).query(String.class).optional().orElse(null);
+    }
+
+    /**
      * Hybrid search over the active chunks of usable, current document versions in one project (blueprint Ch.15.9):
-     * lexical ranking, plus vector ranking when a query embedding is given, fused by reciprocal rank. Lexical matching
-     * is any-term (OR) so that a natural-language question still finds passages (deviation D24). Reference-list chunks
-     * are excluded by default (Ch.22.3).
+     * lexical ranking, plus vector ranking when a query embedding is given, fused by reciprocal rank. Reference-list
+     * chunks are excluded unless {@code chunkTypes} asks for them (Ch.22.3).
      *
      * @param documentIds restrict to these documents, or null for the whole project
+     * @param chunkTypes  restrict to these chunk types, or null for every type except REFERENCE
      * @param embedding   pgvector literal such as {@code [0.1,...]}, or null for lexical only
      */
-    public List<Passage> search(UUID projectId, Collection<UUID> documentIds, String query, String embedding,
-                                String embeddingModel, int limit) {
+    public List<Passage> search(UUID projectId, Collection<UUID> documentIds, Collection<String> chunkTypes,
+                                String query, String embedding, String embeddingModel, int limit) {
         String docFilter = documentIds == null ? "" : " AND d.id = ANY(:docs)";
+        String typeFilter = chunkTypes == null ? " AND c.chunk_type <> 'REFERENCE'" : " AND c.chunk_type = ANY(:types)";
         String semantic = embedding == null ? "SELECT NULL::uuid AS id, NULL::bigint AS r WHERE false" : """
                 SELECT id, row_number() OVER (ORDER BY dist, id) AS r FROM (
                   SELECT c.id, e.embedding <=> cast(:embedding AS vector) AS dist
@@ -54,13 +70,13 @@ public class KnowledgeRepository {
                 ) s""";
         String sql = """
                 WITH scope AS (
-                  SELECT c.id, c.tsv, c.content, c.page_start, c.section_path, d.id AS document_id, d.filename
+                  SELECT c.id, c.tsv, c.content, c.page_start, c.page_end, c.section_path, c.chunk_type,
+                         d.id AS document_id, d.filename, v.version_no
                   FROM document_chunks c
                   JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = :p
                   JOIN documents d ON d.id = v.document_id AND d.project_id = :p AND d.current_version_id = v.id
                   WHERE c.project_id = :p AND c.active AND d.deleted_at IS NULL AND d.status IN ('READY','PARTIAL')
-                    AND c.chunk_type <> 'REFERENCE'
-                  %s
+                  %s%s
                 ), terms AS (
                   SELECT (SELECT string_agg(quote_literal(l), ' | ')
                           FROM unnest(tsvector_to_array(to_tsvector('english', :query))) l) AS t
@@ -76,21 +92,67 @@ public class KnowledgeRepository {
                   SELECT id, sum(1.0 / (60 + r)) AS rrf
                   FROM (SELECT * FROM lexical UNION ALL SELECT * FROM semantic) u GROUP BY id
                 )
-                SELECT s.id, s.document_id, s.filename, s.page_start, s.section_path, s.content, f.rrf
-                FROM fused f JOIN scope s ON s.id = f.id
+                SELECT s.id, s.document_id, s.version_no, s.filename, s.page_start, s.page_end, s.section_path,
+                       s.chunk_type, s.content, f.rrf,
+                       CASE WHEN q.q IS NULL THEN left(s.content, 300)
+                            ELSE ts_headline('english', s.content, q.q,
+                                    'MaxWords=40, MinWords=15, StartSel="", StopSel="", MaxFragments=1') END AS snippet
+                FROM fused f JOIN scope s ON s.id = f.id, q
                 ORDER BY f.rrf DESC, s.id
                 LIMIT :limit
-                """.formatted(docFilter, semantic);
+                """.formatted(docFilter, typeFilter, semantic);
         var spec = jdbc.sql(sql).param("p", projectId).param("query", query).param("limit", limit);
         if (documentIds != null) {
             spec = spec.param("docs", documentIds.toArray(UUID[]::new));
+        }
+        if (chunkTypes != null) {
+            spec = spec.param("types", chunkTypes.toArray(String[]::new));
         }
         if (embedding != null) {
             spec = spec.param("embedding", embedding).param("model", embeddingModel);
         }
         return spec.query((rs, i) -> new Passage(rs.getObject("id", UUID.class),
-                rs.getObject("document_id", UUID.class), rs.getString("filename"), rs.getInt("page_start"),
-                rs.getString("section_path"), rs.getString("content"), rs.getDouble("rrf"))).list();
+                rs.getObject("document_id", UUID.class), rs.getInt("version_no"), rs.getString("filename"),
+                rs.getInt("page_start"), rs.getInt("page_end"), rs.getString("section_path"),
+                rs.getString("chunk_type"), rs.getString("content"), rs.getString("snippet"),
+                rs.getDouble("rrf"))).list();
+    }
+
+    /** Documents of {@code documentIds} that retrieval cannot read: not READY/PARTIAL, deleted, or unknown. */
+    public List<DocumentAvailability> unavailable(UUID projectId, Collection<UUID> documentIds) {
+        if (documentIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.sql("""
+                SELECT i.id, d.filename,
+                       CASE WHEN d.id IS NULL OR d.deleted_at IS NOT NULL THEN 'NOT_FOUND' ELSE d.status END AS status
+                FROM unnest(cast(:ids AS uuid[])) AS i(id)
+                LEFT JOIN documents d ON d.id = i.id AND d.project_id = :p
+                WHERE d.id IS NULL OR d.deleted_at IS NOT NULL OR d.status NOT IN ('READY','PARTIAL')
+                   OR d.current_version_id IS NULL
+                ORDER BY i.id
+                """).param("p", projectId).param("ids", documentIds.toArray(UUID[]::new))
+                .query((rs, i) -> new DocumentAvailability(rs.getObject("id", UUID.class), rs.getString("filename"),
+                        rs.getString("status"))).list();
+    }
+
+    /** Text, page, section and the document's source of each cited chunk of this project. */
+    public Map<UUID, ChunkFacts> chunkFacts(UUID projectId, Collection<UUID> chunkIds) {
+        Map<UUID, ChunkFacts> out = new HashMap<>();
+        if (chunkIds.isEmpty()) {
+            return out;
+        }
+        jdbc.sql("""
+                SELECT c.id, c.content, c.page_start, c.section_path, d.source_id
+                FROM document_chunks c
+                JOIN document_versions v ON v.id = c.document_version_id AND v.project_id = :p
+                JOIN documents d ON d.id = v.document_id AND d.project_id = :p
+                WHERE c.project_id = :p AND c.id = ANY(:ids)
+                """).param("p", projectId).param("ids", chunkIds.toArray(UUID[]::new))
+                .query((rs, i) -> new ChunkFacts(rs.getObject("id", UUID.class), rs.getString("content"),
+                        rs.getInt("page_start"), rs.getString("section_path"), rs.getObject("source_id", UUID.class)))
+                .list().forEach(f -> out.put(f.chunkId(), f));
+        return out;
     }
 
     /** A PAPER source for an uploaded file (Ch.17.8: every uploaded paper has one, so evidence can outlive it). */

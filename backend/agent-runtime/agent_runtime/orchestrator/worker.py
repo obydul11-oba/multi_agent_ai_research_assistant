@@ -29,6 +29,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from agent_runtime.core.client import Claim, CoreClient, CoreUnavailable, Superseded
 from agent_runtime.embeddings.base import Embedder
 from agent_runtime.errors import AgentError, ErrorClass
+from agent_runtime.knowledge.verification import EvidenceChecker
 from agent_runtime.llm.gateway import LLMGateway
 from agent_runtime.orchestrator.engine import ExecutionEngine
 from agent_runtime.queue.commands import Command, CommandQueue
@@ -49,6 +50,7 @@ class AttemptCore:
     def __init__(self, client: CoreClient, queue: CommandQueue, claim: Claim, embedder: Embedder | None = None):
         self.client, self.queue, self.claim, self.embedder = client, queue, claim, embedder
         self.cancelled = False
+        self.lexical_only = False
         self._tool_logs: list[dict] = []
         self._usage: list[dict] = []
 
@@ -69,7 +71,14 @@ class AttemptCore:
             else:
                 return await self.client.search_knowledge(spec, self.claim.grant, queries, embeddings=vectors,
                                                           embedding_model=self.embedder.model)
+        self.lexical_only = True
         return await self.client.search_knowledge(spec, self.claim.grant, queries)
+
+    async def project_context(self, spec: ExecutionSpec) -> dict | None:
+        return await self.client.context(spec, self.claim.grant)
+
+    async def save_conversation_summary(self, spec: ExecutionSpec, through_seq: int, summary: str) -> bool:
+        return await self.client.conversation_summary(spec, self.claim.grant, through_seq, summary)
 
     async def emit(self, spec: ExecutionSpec, event_type: str, payload: dict) -> None:
         await self.client.event(spec, self.claim.grant, EVENT_TYPES.get(event_type, event_type), payload)
@@ -111,9 +120,10 @@ class Worker:
     def __init__(self, queue: CommandQueue, client: CoreClient, agents: AgentRegistry, tools: ToolRegistry,
                  llm: LLMGateway, checkpointer: BaseCheckpointSaver, worker_id: str, concurrency: int = 4,
                  heartbeat_s: float = 15.0, result_window_s: float = 600.0, reclaim_idle_s: float = 120.0,
-                 clock: Callable[[], float] = time.time, embedder: Embedder | None = None):
+                 clock: Callable[[], float] = time.time, embedder: Embedder | None = None,
+                 verification: bool = True):
         self.queue, self.client, self.agents, self.tools = queue, client, agents, tools
-        self.embedder = embedder
+        self.embedder, self.verification = embedder, verification
         self.llm, self.checkpointer, self.worker_id = llm, checkpointer, worker_id
         self.concurrency, self.heartbeat_s = concurrency, heartbeat_s
         self.result_window_s, self.reclaim_idle_s = result_window_s, reclaim_idle_s
@@ -191,8 +201,9 @@ class Worker:
         """Runs one claimed attempt and delivers its outcome. Returns whether the message may be acknowledged."""
         spec = claim.spec
         core = AttemptCore(self.client, self.queue, claim, self.embedder)
+        checker = EvidenceChecker(self.llm, core.usage_log) if self.verification else None
         engine = ExecutionEngine(self.agents, self.tools, self.llm, core, self.checkpointer,
-                                 core.tool_log, core.usage_log)
+                                 core.tool_log, core.usage_log, checker)
         run = asyncio.create_task(self._run(engine, core, claim))
         stopped: dict[str, Any] = {}
         beat = asyncio.create_task(self._heartbeat(command, core, run, stopped))
@@ -247,8 +258,10 @@ class Worker:
             return failure(ErrorClass.INTERNAL, "UNHANDLED", f"{type(e).__name__}: {e}")
         if result["status"] == "WAITING_FOR_USER":
             return {"status": "WAITING_FOR_USER", "question": result["question"]}
+        manifest = result.get("context_manifest") or {"chunkIds": result["context_chunk_ids"]}
         return {"status": "COMPLETED", "output": result["output"], "validationNotes": result["validation_notes"],
-                "tokens": result["tokens"], "contextManifest": {"chunkIds": result["context_chunk_ids"]}}
+                "tokens": result["tokens"], "contextManifest": manifest,
+                "evidenceChecks": result.get("evidence_checks", [])}
 
     async def _heartbeat(self, command: Command, core: AttemptCore, run: asyncio.Task, stopped: dict) -> None:
         """Renews the lease and flushes logs every ``heartbeat_s``; stops the run on cancel or supersession."""
@@ -337,7 +350,7 @@ async def serve() -> None:
             worker = Worker(queue, client, build_agent_registry(), ToolRegistry(), build_llm_gateway(settings),
                             saver, worker_id, settings.worker_concurrency, settings.worker_heartbeat_s,
                             settings.worker_result_retry_s, settings.worker_reclaim_idle_s,
-                            embedder=create_embedder(settings))
+                            embedder=create_embedder(settings), verification=settings.verification_enabled)
             log.info("worker %s reading %s as %s (concurrency %s)", worker_id, settings.command_stream,
                      settings.command_group, settings.worker_concurrency)
             await worker.run(stop)

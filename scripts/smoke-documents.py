@@ -102,7 +102,10 @@ s, b = user.call("POST", f"/api/v1/projects/{pid}/documents/{doc}/complete")
 check("complete 202 PROCESSING", s == 202 and b["status"] == "PROCESSING", f"{s} {b}")
 job = psql(f"SELECT j.id FROM ingestion_jobs j JOIN document_versions v ON v.id = j.document_version_id "
            f"WHERE v.document_id = '{doc}';")
-check("ingestion job QUEUED", psql(f"SELECT status FROM ingestion_jobs WHERE id = '{job}';") == "QUEUED")
+# A running ingestion worker may already have picked the job up (U10), so later states count too.
+job_status = psql(f"SELECT status FROM ingestion_jobs WHERE id = '{job}';")
+check("ingestion job QUEUED (or already taken by a worker)", job_status in ("QUEUED", "RUNNING", "FAILED",
+                                                                          "SUCCEEDED"), job_status)
 check("PAPER source linked", psql(f"SELECT s.source_type FROM project_sources s JOIN documents d ON d.source_id = s.id "
                                   f"WHERE d.id = '{doc}';") == "PAPER")
 published = False

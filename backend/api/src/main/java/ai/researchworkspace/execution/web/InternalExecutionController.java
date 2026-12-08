@@ -4,7 +4,15 @@ import ai.researchworkspace.execution.domain.ExecutionStatus;
 import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
 import ai.researchworkspace.execution.domain.WorkerReports.Usage;
 import ai.researchworkspace.execution.service.WorkerService;
+import ai.researchworkspace.conversation.domain.ConversationContext;
+import ai.researchworkspace.conversation.domain.Message;
+import ai.researchworkspace.execution.service.ExecutionContextService;
+import ai.researchworkspace.execution.service.WorkerService.EvidenceCheck;
+import ai.researchworkspace.execution.service.WorkerService.SearchResult;
+import ai.researchworkspace.knowledge.domain.ContextFinding;
+import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.domain.Passage;
+import ai.researchworkspace.project.domain.ProjectHeader;
 import ai.researchworkspace.execution.service.WorkerService.Claim;
 import ai.researchworkspace.execution.service.WorkerService.Heartbeat;
 import ai.researchworkspace.execution.service.WorkerService.Result;
@@ -22,6 +30,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -79,27 +88,83 @@ class InternalExecutionController {
     record ResultRequest(@NotBlank String status, Map<String, Object> output, Map<String, Object> question,
                          List<String> validationNotes, Long tokens, Map<String, Object> contextManifest,
                          String errorClass, String errorCode, String errorMessage, Boolean retryable,
-                         @Min(0) Integer retryAfterSeconds) {}
+                         @Min(0) Integer retryAfterSeconds, @Size(max = 2_000) List<@Valid EvidenceCheckItem> evidenceChecks) {}
+
+    /** Entailment verdict for evidence {@code evidenceIndex} of claim {@code claimIndex} (Ch.24.3). */
+    record EvidenceCheckItem(@NotNull @Min(0) Integer claimIndex, @NotNull @Min(0) Integer evidenceIndex,
+                             @NotBlank @Pattern(regexp = "SUPPORTS|PARTIAL|CONTRADICTS|NOT_ADDRESSED|UNCHECKED")
+                             String verdict,
+                             Map<String, Object> verifier) {}
 
     record ResultResponse(String status) {}
 
     record SearchRequest(@NotEmpty List<String> queries, Integer limit, List<List<Double>> embeddings,
-                         String embeddingModel) {}
+                         String embeddingModel, List<UUID> documentIds, List<String> chunkTypes) {}
 
     /** Field names match the runtime's {@code Passage} model (snake_case, Ch.20.1). */
-    record PassageView(String chunk_id, String document_id, String title, int page_start, String section, String text) {
+    record PassageView(String chunk_id, String document_id, int version_no, String title, int page_start,
+                       int page_end, String section, String chunk_type, String text, double score) {
         static PassageView of(Passage p) {
-            return new PassageView(p.chunkId().toString(), p.documentId().toString(), p.title(), p.pageStart(),
-                    p.section(), p.text());
+            return new PassageView(p.chunkId().toString(), p.documentId().toString(), p.versionNo(), p.title(),
+                    p.pageStart(), p.pageEnd(), p.section(), p.chunkType(), p.text(), p.score());
         }
     }
 
-    record SearchResponse(List<PassageView> passages) {}
+    record OmittedDocument(UUID documentId, String filename, String status) {
+        static OmittedDocument of(DocumentAvailability d) {
+            return new OmittedDocument(d.documentId(), d.filename(), d.status());
+        }
+    }
+
+    record SearchResponse(List<PassageView> passages, List<OmittedDocument> omittedDocuments) {}
+
+    record NoteItem(UUID noteId, String title, String body) {}
+
+    record FindingItem(UUID findingId, String findingType, String category, String statement, boolean stale,
+                       boolean unverifiedAcknowledged, List<ContextFinding.Quote> quotes) {}
+
+    record OutputItem(UUID outputId, UUID executionId, String agentId, String summary, Instant createdAt) {}
+
+    record MessageItem(long seq, String author, String content) {
+        static MessageItem of(Message m) {
+            return new MessageItem(m.seq(), m.authorType().name(), m.content());
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    record ConversationItem(String summary, long summaryThroughSeq, List<MessageItem> recent,
+                            List<MessageItem> pending) {}
+
+    /** Ch.8.2 context sources, bounded by the Core; the runtime applies the token budgets. */
+    record ContextResponse(ProjectHeader project, List<NoteItem> notes, List<FindingItem> findings,
+                           List<OutputItem> outputs, ConversationItem conversation,
+                           List<OmittedDocument> omittedDocuments) {
+        static ContextResponse of(ExecutionContextService.Context c) {
+            var conv = c.conversation();
+            return new ContextResponse(c.project(),
+                    c.notes().stream().map(n -> new NoteItem(n.id(), n.title(), n.body())).toList(),
+                    c.findings().stream().map(f -> new FindingItem(f.findingId(), f.findingType(), f.category(),
+                            f.statement(), f.stale(), f.unverifiedAcknowledged(), f.evidence())).toList(),
+                    c.outputs().stream().map(o -> new OutputItem(o.outputId(), o.executionId(), o.agentId(),
+                            o.summary(), o.createdAt())).toList(),
+                    new ConversationItem(conv.summary(), conv.summaryThroughSeq(),
+                            conv.recent().stream().map(MessageItem::of).toList(),
+                            conv.pending().stream().map(MessageItem::of).toList()),
+                    c.unavailableDocuments().stream().map(OmittedDocument::of).toList());
+        }
+    }
+
+    record SummaryRequest(@NotNull @Min(1) Long throughSeq,
+                          @NotBlank @Size(max = ConversationContext.SUMMARY_MAX) String summary) {}
+
+    record SummaryResponse(boolean stored) {}
 
     private final WorkerService worker;
+    private final ExecutionContextService context;
 
-    InternalExecutionController(WorkerService worker) {
+    InternalExecutionController(WorkerService worker, ExecutionContextService context) {
         this.worker = worker;
+        this.context = context;
     }
 
     @PostMapping("/attempts")
@@ -111,8 +176,24 @@ class InternalExecutionController {
     SearchResponse search(@PathVariable UUID executionId,
                           @RequestHeader(name = GRANT_HEADER, required = false) String grant,
                           @Valid @RequestBody SearchRequest body) {
-        return new SearchResponse(worker.searchKnowledge(grant, executionId, body.queries(), body.limit(),
-                body.embeddings(), body.embeddingModel()).stream().map(PassageView::of).toList());
+        SearchResult r = worker.searchKnowledge(grant, executionId, body.queries(), body.limit(), body.embeddings(),
+                body.embeddingModel(), body.documentIds(), body.chunkTypes());
+        return new SearchResponse(r.passages().stream().map(PassageView::of).toList(),
+                r.omittedDocuments().stream().map(OmittedDocument::of).toList());
+    }
+
+    @GetMapping("/context")
+    ContextResponse context(@PathVariable UUID executionId,
+                            @RequestHeader(name = GRANT_HEADER, required = false) String grant) {
+        return ContextResponse.of(context.context(grant, executionId));
+    }
+
+    @PostMapping("/attempts/{attemptNo}/conversation-summary")
+    SummaryResponse summary(@PathVariable UUID executionId, @PathVariable int attemptNo,
+                            @RequestHeader(name = GRANT_HEADER, required = false) String grant,
+                            @Valid @RequestBody SummaryRequest body) {
+        return new SummaryResponse(context.saveSummary(grant, executionId, attemptNo, body.throughSeq(),
+                body.summary()));
     }
 
     @PostMapping("/attempts/{attemptNo}/heartbeat")
@@ -158,7 +239,9 @@ class InternalExecutionController {
                           @Valid @RequestBody ResultRequest body) {
         ExecutionStatus s = worker.result(grant, executionId, attemptNo, new Result(body.status(), body.output(),
                 body.question(), body.validationNotes(), body.contextManifest(), body.errorClass(), body.errorCode(),
-                body.errorMessage(), body.retryAfterSeconds()));
+                body.errorMessage(), body.retryAfterSeconds(), body.evidenceChecks() == null ? null
+                : body.evidenceChecks().stream().map(c -> new EvidenceCheck(c.claimIndex(), c.evidenceIndex(),
+                        c.verdict(), c.verifier())).toList()));
         return new ResultResponse(s.name());
     }
 }

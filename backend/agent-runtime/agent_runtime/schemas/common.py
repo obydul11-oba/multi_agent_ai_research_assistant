@@ -23,6 +23,10 @@ class Passage(Strict):
     page_start: int
     section: str | None = None
     text: str
+    version_no: int | None = None          # U11: citation details and the fused retrieval score (Ch.8.2)
+    page_end: int | None = None
+    chunk_type: str | None = None
+    score: float | None = None
 
 
 class EvidenceRef(Strict):

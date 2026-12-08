@@ -2,6 +2,7 @@ package ai.researchworkspace.project.repository;
 
 import ai.researchworkspace.common.domain.Cursor;
 import ai.researchworkspace.project.domain.Project;
+import ai.researchworkspace.project.domain.ProjectHeader;
 import ai.researchworkspace.project.domain.ProjectCounts;
 import ai.researchworkspace.project.domain.ProjectRole;
 import java.sql.ResultSet;
@@ -73,6 +74,17 @@ public class ProjectRepository {
                 .param("p", projectId).param("u", userId)
                 .query((rs, i) -> new Membership(ProjectRole.valueOf(rs.getString("role")),
                         Project.Status.valueOf(rs.getString("status"))))
+                .optional();
+    }
+
+    /** Name, topic, domain and description of a project that is not deleted; no membership check. */
+    public Optional<ProjectHeader> header(UUID projectId) {
+        return jdbc.sql("""
+                SELECT name, research_topic, research_domain, description FROM projects
+                WHERE id = :p AND deleted_at IS NULL
+                """).param("p", projectId)
+                .query((rs, i) -> new ProjectHeader(rs.getString("name"), rs.getString("research_topic"),
+                        rs.getString("research_domain"), rs.getString("description")))
                 .optional();
     }
 

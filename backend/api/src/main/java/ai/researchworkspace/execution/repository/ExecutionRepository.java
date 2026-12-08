@@ -5,6 +5,7 @@ import ai.researchworkspace.execution.domain.Attempt;
 import ai.researchworkspace.execution.domain.Execution;
 import ai.researchworkspace.execution.domain.ExecutionOutput;
 import ai.researchworkspace.execution.domain.ExecutionStatus;
+import ai.researchworkspace.execution.domain.ReusableOutput;
 import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
 import ai.researchworkspace.execution.domain.WorkerReports.Usage;
 import java.sql.ResultSet;
@@ -397,6 +398,20 @@ public class ExecutionRepository {
                         json.readValue(rs.getString("validation_report"), MAP), rs.getString("reuse_status"),
                         rs.getTimestamp("created_at").toInstant()))
                 .optional();
+    }
+
+    /** Outputs approved for reuse in the project, newest first; the summary is the output's {@code summary} field. */
+    public List<ReusableOutput> approvedOutputs(UUID projectId, int limit) {
+        return jdbc.sql("""
+                SELECT o.id, o.execution_id, e.agent_id, coalesce(o.payload->>'summary', '') AS summary, o.created_at
+                FROM execution_outputs o JOIN agent_executions e ON e.id = o.execution_id
+                WHERE o.project_id = :p AND o.reuse_status = 'APPROVED'
+                ORDER BY o.created_at DESC LIMIT :n
+                """).param("p", projectId).param("n", limit)
+                .query((rs, i) -> new ReusableOutput(rs.getObject("id", UUID.class),
+                        rs.getObject("execution_id", UUID.class), rs.getString("agent_id"), rs.getString("summary"),
+                        rs.getTimestamp("created_at").toInstant()))
+                .list();
     }
 
     public void setReuse(UUID executionId, String reuseStatus, UUID decidedBy) {

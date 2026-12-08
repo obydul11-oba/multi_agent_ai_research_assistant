@@ -2,6 +2,7 @@ package ai.researchworkspace.project.repository;
 
 import ai.researchworkspace.common.domain.Cursor;
 import ai.researchworkspace.project.domain.Note;
+import ai.researchworkspace.project.domain.NoteHit;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.ZoneOffset;
@@ -55,6 +56,28 @@ public class NoteRepository {
             spec = spec.param("at", after.at().atOffset(ZoneOffset.UTC)).param("id", after.id());
         }
         return spec.query(NoteRepository::map).list();
+    }
+
+    /** Full-text search over title and body (FR-10); {@code tsquery} is a prepared tsquery text. */
+    public List<NoteHit> search(UUID projectId, String tsquery, int limit) {
+        return jdbc.sql("""
+                SELECT n.id, n.title, ts_rank_cd(n.tsv, q) AS rank,
+                       ts_headline('english', n.body, q,
+                                   'MaxWords=40, MinWords=15, StartSel="", StopSel="", MaxFragments=1') AS snippet
+                FROM project_notes n, cast(:q AS tsquery) q
+                WHERE n.project_id = :p AND n.tsv @@ q
+                ORDER BY rank DESC, n.id
+                LIMIT :n
+                """).param("p", projectId).param("q", tsquery).param("n", limit)
+                .query((rs, i) -> new NoteHit(rs.getObject("id", UUID.class), rs.getString("title"),
+                        rs.getString("snippet"), rs.getDouble("rank"))).list();
+    }
+
+    /** Notes agents may read (Ch.15.2 {@code visible_to_agents}), most recently updated first (Ch.8.2). */
+    public List<Note> visibleToAgents(UUID projectId, int limit) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM project_notes WHERE project_id = :p AND visible_to_agents"
+                        + " ORDER BY updated_at DESC, id DESC LIMIT :n")
+                .param("p", projectId).param("n", limit).query(NoteRepository::map).list();
     }
 
     public Optional<Note> update(UUID projectId, UUID noteId, String title, String body, boolean visible) {

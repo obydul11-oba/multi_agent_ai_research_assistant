@@ -80,7 +80,23 @@ class ProjectIsolationIntegrationTest {
             new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/documents/{documentId}/complete", null),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/documents/{documentId}/status", null),
             new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/documents/{documentId}/content", null),
-            new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/documents/{documentId}", null));
+            new Route(HttpMethod.DELETE, "/api/v1/projects/{projectId}/documents/{documentId}", null),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/findings", null),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/findings/{findingId}", null),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/findings/{findingId}/approve",
+                    "{\"version\":0}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/findings/{findingId}/reject",
+                    "{\"version\":0}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/findings/{findingId}/revise",
+                    "{\"version\":0,\"statement\":\"stolen statement\"}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/findings/bulk-approve",
+                    "{\"items\":[{\"findingId\":\"{findingId}\",\"version\":0}]}"),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/sources", null),
+            new Route(HttpMethod.GET, "/api/v1/projects/{projectId}/sources/{sourceId}", null),
+            new Route(HttpMethod.PATCH, "/api/v1/projects/{projectId}/sources/{sourceId}",
+                    "{\"inclusion\":\"EXCLUDED\"}"),
+            new Route(HttpMethod.POST, "/api/v1/projects/{projectId}/knowledge/search",
+                    "{\"query\":\"canary-7f3a\"}"));
 
     /**
      * Id-bearing routes that are not tenant data, so the two-user check does not apply. Each needs a reason.
@@ -103,6 +119,8 @@ class ProjectIsolationIntegrationTest {
     String requestId;
     String recommendationId;
     String documentId;
+    String findingId;
+    String sourceId;
     @Autowired ai.researchworkspace.agent.service.AgentCatalogService catalog;
 
     @BeforeEach
@@ -144,6 +162,15 @@ class ProjectIsolationIntegrationTest {
                 FROM agents a WHERE a.id = 'test-review'
                 RETURNING id::text
                 """).param("p", projectId).param("r", requestId).query(String.class).single();
+        // A proposed finding and a source (Ch.20.11).
+        findingId = jdbc.sql("""
+                INSERT INTO research_findings (project_id, created_by_user_id, finding_type, category, statement)
+                VALUES (cast(:p AS uuid), :u, 'SUPPORTED', 'RESULT', 'canary-7f3a finding') RETURNING id::text
+                """).param("p", projectId).param("u", owner.id()).query(String.class).single();
+        sourceId = jdbc.sql("""
+                INSERT INTO project_sources (project_id, source_type, title, title_fingerprint)
+                VALUES (cast(:p AS uuid), 'PAPER', 'canary-7f3a source', 'canary') RETURNING id::text
+                """).param("p", projectId).query(String.class).single();
     }
 
     String create(SignedIn user, String name) throws Exception {
@@ -157,7 +184,8 @@ class ProjectIsolationIntegrationTest {
         return template.replace("{projectId}", projectId).replace("{noteId}", noteId)
                 .replace("{conversationId}", conversationId).replace("{executionId}", executionId)
                 .replace("{requestId}", requestId).replace("{recommendationId}", recommendationId)
-                .replace("{documentId}", documentId);
+                .replace("{documentId}", documentId).replace("{findingId}", findingId)
+                .replace("{sourceId}", sourceId);
     }
 
     void cancelSetUpExecution() throws Exception {
@@ -217,6 +245,10 @@ class ProjectIsolationIntegrationTest {
                 .param("i", recommendationId).query(String.class).single()).isEqualTo("PENDING");
         assertThat(jdbc.sql("SELECT status || count(*) OVER () FROM documents WHERE project_id = :p")
                 .param("p", UUID.fromString(projectId)).query(String.class).single()).isEqualTo("READY1");
+        assertThat(jdbc.sql("SELECT review_status || version FROM research_findings WHERE id = cast(:i AS uuid)")
+                .param("i", findingId).query(String.class).single()).isEqualTo("PROPOSED0");
+        assertThat(jdbc.sql("SELECT inclusion FROM project_sources WHERE id = cast(:i AS uuid)")
+                .param("i", sourceId).query(String.class).single()).isEqualTo("CANDIDATE");
         // The outsider's list does not contain it, and the canary appears nowhere in their responses.
         String list = mvc.perform(outsider.apply(get("/api/v1/projects"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

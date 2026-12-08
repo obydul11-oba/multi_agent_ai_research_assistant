@@ -1,0 +1,16 @@
+{"id": "q1", "query": "How accurate is CNN detection of rice blast in field images?", "passage": "Convolutional networks detected rice blast with 94 percent accuracy on field images collected over three seasons."}
+{"id": "q2", "query": "Which fungicide schedule reduced blast severity?", "passage": "Two tricyclazole sprays at booting and heading reduced panicle blast severity by 41 percent compared with untreated plots."}
+{"id": "q3", "query": "Does nitrogen rate affect blast incidence?", "passage": "Plots receiving 180 kg N per hectare showed higher leaf blast incidence than plots receiving 90 kg N per hectare."}
+{"id": "q4", "query": "What sample size did the yield trial use?", "passage": "The yield trial used a randomised complete block design with four replicates of 24 plots each."}
+{"id": "q5", "query": "Were resistant cultivars effective against blast?", "passage": "Cultivars carrying the Pi9 gene remained resistant across all sites, while susceptible checks lost up to a third of yield."}
+{"id": "q6", "query": "How was disease severity scored?", "passage": "Severity was scored visually on a 0 to 9 scale following the Standard Evaluation System for Rice."}
+{"id": "q7", "query": "What weather conditions favour blast outbreaks?", "passage": "Outbreaks followed nights with leaf wetness above ten hours and minimum temperatures between 20 and 24 degrees."}
+{"id": "q8", "query": "Which dataset of leaf images was used for training?", "passage": "The model was trained on 12,000 annotated leaf photographs from the public RiceLeaf-12k collection."}
+{"id": "q9", "query": "Did drone imagery improve early detection?", "passage": "Multispectral drone flights detected infected patches five days before symptoms were visible from the ground."}
+{"id": "q10", "query": "How large was the yield loss from blast?", "passage": "Average grain yield loss attributable to blast was 18 percent in the wet season and 7 percent in the dry season."}
+{"id": "q11", "query": "What limitations did the authors report?", "passage": "The authors note that all images came from irrigated lowland fields, so results may not transfer to upland rice."}
+{"id": "q12", "query": "Which statistical test compared treatments?", "passage": "Treatment means were compared with a mixed model and Tukey's test at the five percent level."}
+{"query": null, "passage": "Wheat rust spores travel long distances on high-altitude winds."}
+{"query": null, "passage": "Maize yields in the study region rose steadily after hybrid adoption."}
+{"query": null, "passage": "Soil organic carbon was measured by dry combustion at two depths."}
+{"query": null, "passage": "Farmer interviews highlighted labour shortages during transplanting."}

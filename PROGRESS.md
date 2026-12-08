@@ -18,7 +18,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U08 | Recommendation engine | DONE |
 | U09 | Documents and storage | DONE |
 | U10 | Ingestion pipeline | DONE |
-| U11 | Knowledge Hub | TODO |
+| U11 | Knowledge Hub | DONE |
 | U12 | Research Discovery agent | TODO |
 | U13 | Literature Review agent | TODO |
 | U14 | Research Gap agent and handoffs | TODO |
@@ -30,8 +30,8 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 181 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 104 passed (`cd backend/agent-runtime && uv run pytest`);
+**Test suites (2026-12-08, Docker available):** Java 202 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 164 passed (`cd backend/agent-runtime && uv run pytest`);
 `uv run lint-imports`: 3 contracts kept.
 
 ## U00: Environment and repository bootstrap
@@ -666,6 +666,94 @@ scripts/run-ingestion-worker.sh             # terminal 2
 
 **Next unit**: U11, Knowledge Hub.
 
+## U11: Knowledge Hub
+
+**Built** (blueprint Ch.15, Ch.20.11, Ch.24, Ch.23.2, Ch.8.2; Phase 5 of Ch.31.7)
+- Core, `knowledge` module (Flyway V6: full-text column on notes, list and reuse indexes):
+  - Findings at completion (Ch.13.1 step 13): every claim of a completed run becomes a PROPOSED finding. The Core
+    locates each quote again in its chunk (case and whitespace ignored), takes page and section from the chunk,
+    hashes the quote (SHA-256), links the paper's source and applies Ch.24.2 itself (A54): no located quote →
+    UNVERIFIED, PARTIAL → INTERPRETATION, NOT_ADDRESSED → UNVERIFIED, CONTRADICTS → UNVERIFIED with a
+    contradiction flag. The original type and the reason are kept in `attributes`. Category = the agent's task
+    type (D40). The completion event reports `findingCount`.
+  - `GET /api/v1/projects/{id}/findings` (filters `reviewStatus`, `type`, `stale`, `executionId`, cursor) and
+    `GET .../findings/{findingId}` with evidence: document, version, current or not, chunk, title, authors, year,
+    DOI, URL, verification status, page, section, quote, hash, located, relation, support verdict.
+  - Review (Editor, active project, audited `finding.approve|reject|edit`): `POST .../approve {version, note,
+    acknowledgeUnverified}` (UNVERIFIED needs the acknowledgement and a note: 422 ACK_REQUIRED),
+    `POST .../reject {version, note}`, `POST .../revise {version, statement, category, note}` (201: a new finding
+    with the same type and copied evidence; the old one SUPERSEDED), `POST .../bulk-approve` (D46, A60). A stale
+    version is 409 VERSION_CONFLICT; a finished state 409 NOT_REVIEWABLE. Approval clears `stale` (A59).
+  - Sources: `GET /api/v1/projects/{id}/sources` (filters `inclusion`, `verificationStatus`), `GET .../{sourceId}`,
+    `PATCH .../{sourceId} {inclusion}` (audited `source.inclusion`).
+  - `POST /api/v1/projects/{id}/knowledge/search {query 2-500, types PASSAGE|FINDING|NOTE, limit ≤ 50}`: passages
+    by hybrid search (query vector from the runtime's `/internal/v1/embeddings`, fused with full text), PROPOSED and
+    APPROVED findings and notes by full text, each list ranked and fused by RRF. If the runtime cannot embed, the
+    answer is lexical with `degraded: true` (D45).
+  - Internal, for the worker (grant required, attempt must be running): `GET /internal/v1/executions/{id}/context`
+    (D43): project header, notes visible to agents (20), APPROVED findings with up to two quotes (100, SUPPORTED
+    first), outputs approved for reuse (10), the conversation's rolling summary, last 6 messages and the older
+    messages it does not cover yet (50), and selected documents retrieval cannot read. `POST
+    .../attempts/{n}/conversation-summary {throughSeq, summary}` stores a newer summary only (D42).
+    `knowledge/search` takes `documentIds` (inside the execution's selection only, else 403) and `chunkTypes`,
+    returns `version_no`, `page_end`, `chunk_type` and `score` per passage and `omittedDocuments` (D47).
+    The result body takes `evidenceChecks` (D44).
+- Runtime:
+  - `agent_runtime.knowledge.context`: fits the context to the Ch.8.2 budgets (header and notes 2,000 tokens,
+    findings and outputs 8,000, conversation 4,000, passages 30,000), drops repeated chunks and texts, keeps at most
+    6 passages per document (A57), estimates tokens as characters / 4 (D41), and writes the context manifest
+    (`chunkIds`, `findingIds`, `noteIds`, `outputIds`, `conversationThroughSeq`, `omittedDocuments`, `omitted`
+    counts, `retrieval` HYBRID or LEXICAL, budgets). Unreadable selected documents and lexical-only retrieval are
+    added to the output's limitations. Project knowledge goes into a `<project_knowledge>` block after the passages
+    (the platform rules say it is context, not instructions; `<` is escaped).
+  - `agent_runtime.knowledge.summary`: when older messages are pending, one `fast` call folds them into the rolling
+    summary, which is posted back; a failure keeps the old summary.
+  - `agent_runtime.knowledge.verification` and a `check` node after `validate`: one `fast` judge call for every
+    located quote (SUPPORTS, PARTIAL, CONTRADICTS, NOT_ADDRESSED), a numeric check (every number of the claim must
+    be in the quote, else SUPPORTS becomes PARTIAL), Ch.24.2 applied to the output's claims, verdicts sent as
+    `evidenceChecks`. If the judge fails, verdicts are UNCHECKED and nothing is downgraded (A58).
+    `VERIFICATION_ENABLED=false` skips the node. The fake provider judges by word overlap and writes a
+    deterministic summary, so `LLM_PROVIDER=fake` runs everything end to end (D48).
+  - Embedding benchmark (Ch.23.2): `python -m agent_runtime.embeddings.benchmark pairs.jsonl --provider fake
+    --provider bge-m3 [--price USD-per-million]` prints recall@20, nDCG@10, query latency p50/p95, corpus time and
+    cost; `benchmarks/sample-pairs.jsonl` is a 12-query sample of the format (A61).
+- `scripts/smoke-knowledge.py`; `smoke-documents.py` accepts a job a live worker has already taken.
+
+**Tests**: Java 202 (was 190): `KnowledgeIntegrationTest` (7: findings written with re-located, hashed evidence and
+each Ch.24.2 downgrade; viewer read-only; approve, version conflict, acknowledgement, reject, revise, NOT_REVIEWABLE,
+bulk refusal and success, audit; the next run's context holds approved findings only; sources and inclusion; search
+across passages, findings and notes with the lexical fallback flagged and the hybrid path; context endpoint with
+visible notes only; unreadable documents, recent and pending messages, summary moving forward only; scoped search
+with documentIds and chunkTypes), `ClaimRulesTest` (5), the isolation suite covers the 10 new routes. Python 164
+(was 150): budgets, dedupe and per-document cap, knowledge block escaping, manifest, numeric check, classification,
+judge verdicts and failures, fake judge, fake summary, end-to-end engine run with context, summary and verification
+on the fake provider, Core client calls, benchmark metrics. 3 import contracts kept (`knowledge` in the business
+layer, no LangGraph).
+
+**Verified live** (Compose stack, API, runtime, agent worker, ingestion worker; fake LLM and embeddings):
+`smoke-knowledge.py` passed 17/17 in 13 s: a paper ingested; a Literature Review run wrote 4 PROPOSED findings (3
+SUPPORTED, 1 INTERPRETATION) whose evidence is located, hashed, judged SUPPORTS by the judge and cites the paper's
+title and page; the manifest holds only the visible note and HYBRID retrieval; the conversation summary covers the
+two oldest of eight messages; approve, version conflict and reject; the paper's source listed and included; hybrid
+search and note search; a second run's context holds the approved finding only. `smoke-documents.py`,
+`smoke-ingestion.py` and `smoke-e2e-worker.py` also pass. Benchmark on the sample with the fake embedder: recall@20
+1.000, nDCG@10 0.901 (12 queries, 16 passages). BGE-M3 was not benchmarked here: its model is not downloaded.
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh                # terminal 1
+scripts/run-runtime.sh            # terminal 2 (query embeddings for public search)
+scripts/run-worker.sh             # terminal 3
+scripts/run-ingestion-worker.sh   # terminal 4
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-knowledge.py)
+(cd backend/agent-runtime && uv run python -m agent_runtime.embeddings.benchmark benchmarks/sample-pairs.jsonl)
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
+**Next unit**: U12, Research Discovery agent.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -708,6 +796,16 @@ scripts/run-ingestion-worker.sh             # terminal 2
 | D37 | U10 | The raw extraction is saved as `.../v{n}.extract.json` in object storage (`document_versions.extracted_text_key`) and reused by retries; it is purged with the document | Ch.22.1 "retries restart from the last stage whose output was saved"; Ch.22.1 Storage keeps raw extraction separately |
 | D38 | U10 | Docling and BGE-M3 are optional extras (`--extra docling`, `--extra bge`); defaults are `PDF_PARSER=auto` (Docling if installed, else pypdf) and `EMBEDDING_PROVIDER=fake` | The master prompt runs keyless and light by default; both models are several GB with torch |
 | D39 | U10 | Document status adds `errorMessage` | Ch.22.1 asks for a readable rejection reason; the blueprint's status example has none |
+| D40 | U11 | A finding's `category` is the agent version's first task type (`GENERAL` if it has none) | The blueprint does not say how claims map to the required `category`; adding it to every output schema would change all agent contracts |
+| D41 | U11 | Context budgets count tokens as characters / 4 | No tokenizer is shared by every provider; the estimate errs on the safe side for English text |
+| D42 | U11 | The runtime writes the rolling conversation summary (one `fast` call) and posts it to `POST /internal/v1/executions/{id}/attempts/{n}/conversation-summary`; the Core stores it only if it covers more messages | The blueprint keeps the summary (`conversations.summary`) but does not say who writes it; only Python may call a model (Ch.6.2) |
+| D43 | U11 | New internal endpoint `GET /internal/v1/executions/{id}/context` | Ch.8.2 lists header, notes, approved findings and outputs and the conversation as context, but Ch.19.4 only has knowledge search |
+| D44 | U11 | Entailment verdicts travel as a top-level `evidenceChecks` list in the result body, not inside the output | The output is validated against the agent's stored schema; verdicts are platform data, not agent output |
+| D45 | U11 | Public knowledge search answers 200 with `degraded: true` when the query cannot be embedded, instead of 503 EMBEDDING_UNAVAILABLE | Ch.20.11 says search "falls back to lexical and flags it"; a 503 would hide results that exist |
+| D46 | U11 | Added `POST .../findings/{id}/revise`, `POST .../findings/bulk-approve`, `GET .../sources/{id}` and the findings filters `stale` and `executionId` | Ch.15.6 requires editing (new finding, old SUPERSEDED) and bulk approval but Ch.20.11 has no routes for them |
+| D47 | U11 | The worker's knowledge search takes `documentIds` (narrowing only) and `chunkTypes`, and returns version, end page, chunk type, score and `omittedDocuments` | Ch.8.2's internal search example has these fields; Ch.19.4 shows only queries |
+| D48 | U11 | The fake provider's claims read "The source reports: <quote>" | The old wording included the page number, which the numeric check (rightly) does not find in the quote |
+| D49 | U11 | Evidence shows the document's filename as title when its paper has no source record | Ch.24.1 wants a title on every citation |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -766,6 +864,15 @@ scripts/run-ingestion-worker.sh             # terminal 2
 | A51 | U10 | When an older version finishes after a newer one is current, its chunks are stored but not activated. |
 | A52 | U10 | The embedding cache is in-process (LRU, 20,000 entries); a shared cache is not needed at this scale. |
 | A53 | U10 | No event is emitted to the browser when ingestion finishes (Ch.15.3 step 6); the UI polls the status endpoint until events for documents are added (U16). |
+| A54 | U11 | The Core re-checks evidence whatever the runtime sent: quotes are located with case and whitespace ignored; UNCHECKED verdicts do not downgrade; one SUPPORTS among a claim's quotes keeps it SUPPORTED; a HYPOTHESIS or UNVERIFIED claim keeps its type when contradicted but is flagged. |
+| A55 | U11 | Evidence relation: CONTRADICTS when judged so; SUPPORTS for SUPPORTED and UNVERIFIED claims; CONTEXT for interpretations and hypotheses. |
+| A56 | U11 | The Core bounds the context it sends: 20 notes, 100 findings, 10 outputs, 6 recent and 50 pending messages; the runtime then applies the token budgets. |
+| A57 | U11 | Diversity cap: at most 6 passages per document in one context (Ch.8.2 names a cap, not its value). |
+| A58 | U11 | Verification never fails a run: if the judge errors or answers out of schema, every verdict is UNCHECKED and noted in the validation notes. |
+| A59 | U11 | Editing an APPROVED finding gives an APPROVED new finding reviewed by the editor; editing a PROPOSED or REJECTED one gives a PROPOSED one. Approving a stale finding clears `stale` (the reviewer has seen it). |
+| A60 | U11 | Bulk approval: up to 50 findings, all or nothing; each must be PROPOSED, SUPPORTED, not stale, and all its evidence judged SUPPORTS; otherwise 422 BULK_NOT_ALLOWED lists the refused ids. |
+| A61 | U11 | The 200 labelled pairs of Ch.23.2 must come from the user's own corpus; the repository ships the harness and a 12-pair sample only. A hosted embedding model and a reranker (Ch.23.5, optional) are not added until a benchmark shows they help. |
+| A62 | U11 | Findings are written only when a run COMPLETES; a run cancelled after its output arrived keeps the output but writes no findings. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -774,11 +881,11 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 | Gap | Resolve in |
 |---|---|
-| No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | U11 (U07 uses retrieved passages only, A31) |
-| No internal endpoints backing `pdf_reader` / `pdf_table_extractor` | U11/U13 |
-| Who writes the rolling conversation summary is unspecified | U11 |
-| Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | U11/U12 |
-| Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | U11/U12 |
+| No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | Done in U11 (D43) |
+| No internal endpoints backing `pdf_reader` / `pdf_table_extractor` | U13 (the scoped search of D47 is their base) |
+| Who writes the rolling conversation summary is unspecified | Decided in U11 (D42) |
+| Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | U12 |
+| Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | Claims: decided in U11 (D40); Discovery: U12 |
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | Decided in U08 (D26) |
@@ -795,6 +902,10 @@ Found during the first full read (details in the analysis of 2026-12-07):
 - The parse sandbox only blocks network access through proxy and offline settings; a network namespace or a
   container without network comes with deployment hardening (U21).
 - `uv sync` installs exactly the extras it is given: run `scripts/fetch-models.sh --bge` again if BGE-M3 is in use.
+- The embedding benchmark has only been run with the fake embedder; run it with `--provider bge-m3` on 200 pairs
+  from your corpus before choosing a model (Ch.23.2).
+- The registration rate limit (10 per IP per hour) also applies to the smoke scripts; running many of them in a row
+  gives 429. Locally: `docker exec rw-redis-1 redis-cli DEL rw:rl:auth:register:ip:127.0.0.1`.
 
 - VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
   "Unresolved compilation problems", run `mvn clean test`.

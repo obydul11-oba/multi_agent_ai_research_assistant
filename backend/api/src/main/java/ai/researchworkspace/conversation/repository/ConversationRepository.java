@@ -6,6 +6,8 @@ import ai.researchworkspace.conversation.domain.Message;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,6 +68,41 @@ public class ConversationRepository {
                         + " ORDER BY seq LIMIT :limit")
                 .param("c", conversationId).param("after", afterSeq).param("limit", limit + 1)
                 .query(this::mapMessage).list();
+    }
+
+    /** Rolling summary and the last seq it covers (Ch.8.2). */
+    public Optional<Map.Entry<String, Long>> summary(UUID conversationId) {
+        return jdbc.sql("SELECT summary, summary_through_seq FROM conversations WHERE id = :c")
+                .param("c", conversationId)
+                .query((rs, i) -> Map.entry(rs.getString("summary") == null ? "" : rs.getString("summary"),
+                        rs.getLong("summary_through_seq")))
+                .optional();
+    }
+
+    /** The last {@code n} messages, ascending. */
+    public List<Message> lastMessages(UUID conversationId, int n) {
+        List<Message> out = new ArrayList<>(jdbc.sql("SELECT " + MESSAGE_COLUMNS
+                        + " FROM messages WHERE conversation_id = :c ORDER BY seq DESC LIMIT :n")
+                .param("c", conversationId).param("n", n).query(this::mapMessage).list());
+        Collections.reverse(out);
+        return out;
+    }
+
+    /** Messages with {@code afterSeq < seq < beforeSeq}, ascending, at most {@code limit}. */
+    public List<Message> between(UUID conversationId, long afterSeq, long beforeSeq, int limit) {
+        return jdbc.sql("SELECT " + MESSAGE_COLUMNS + " FROM messages WHERE conversation_id = :c AND seq > :after"
+                        + " AND seq < :before ORDER BY seq LIMIT :limit")
+                .param("c", conversationId).param("after", afterSeq).param("before", beforeSeq)
+                .param("limit", limit).query(this::mapMessage).list();
+    }
+
+    /** Moves the summary forward only: an older or equal {@code throughSeq} changes nothing. */
+    public boolean saveSummary(UUID conversationId, long throughSeq, String summary) {
+        return jdbc.sql("""
+                UPDATE conversations SET summary = :s, summary_through_seq = :t
+                WHERE id = :c AND summary_through_seq < :t
+                  AND :t <= (SELECT coalesce(max(seq), 0) FROM messages WHERE conversation_id = :c)
+                """).param("c", conversationId).param("s", summary).param("t", throughSeq).update() == 1;
     }
 
     /** Appends a message with the next seq; the conversation row lock serialises concurrent appends. */

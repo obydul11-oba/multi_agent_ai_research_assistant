@@ -18,7 +18,8 @@ public record AgentRuntimeVersion(
         Map<String, Object> outputSchema,
         Map<String, Object> executionConfig,
         Map<String, Integer> tools,
-        List<Map<String, Object>> prerequisites) {
+        List<Map<String, Object>> prerequisites,
+        List<String> taskTypes) {
 
     public String outputSchemaId() {
         return agentId + "/" + version.split("\\.", 2)[0];
@@ -34,4 +35,9 @@ public record AgentRuntimeVersion(
     public int timeoutSeconds() { return intConfig("timeout_s", 600); }
 
     public int tokenBudget() { return intConfig("token_budget", 100_000); }
+
+    /** Category of the findings this version proposes: its first task type (Ch.17 {@code research_findings.category}). */
+    public String findingCategory() {
+        return taskTypes == null || taskTypes.isEmpty() ? "GENERAL" : taskTypes.getFirst();
+    }
 }

@@ -113,6 +113,19 @@ class CoreClient:
         self._check(r)
         return [Passage.model_validate(p) for p in r.json()["passages"]]
 
+    async def context(self, spec: ExecutionSpec, grant: str) -> dict:
+        """GET .../context: project header, notes, approved findings and outputs, conversation (Ch.8.2)."""
+        r = await self._send("GET", f"/internal/v1/executions/{spec.execution_id}/context", grant=grant)
+        if r.status_code == 409:
+            raise Superseded(f"context: attempt {spec.attempt_no} is no longer current")
+        self._check(r)
+        return r.json()
+
+    async def conversation_summary(self, spec: ExecutionSpec, grant: str, through_seq: int, summary: str) -> bool:
+        """POST .../conversation-summary; false when another run already moved the summary further."""
+        r = await self._attempt(spec, grant, "conversation-summary", {"throughSeq": through_seq, "summary": summary})
+        return bool(r.json().get("stored"))
+
     # ---- ingestion (Ch.19.4) ----------------------------------------------------------------------------------
 
     async def claim_ingestion(self, job_id: str, worker_id: str) -> IngestionClaim | None:

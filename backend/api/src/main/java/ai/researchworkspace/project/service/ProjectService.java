@@ -8,6 +8,7 @@ import ai.researchworkspace.common.domain.Cursor;
 import ai.researchworkspace.common.domain.Page;
 import ai.researchworkspace.common.service.AuditService;
 import ai.researchworkspace.project.domain.Project;
+import ai.researchworkspace.project.domain.ProjectHeader;
 import ai.researchworkspace.project.domain.ProjectCounts;
 import ai.researchworkspace.project.domain.ProjectErrorCodes;
 import ai.researchworkspace.project.domain.ProjectRole;
@@ -18,6 +19,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -188,6 +190,12 @@ public class ProjectService {
             throw ApiException.badRequest(field + " must be at most " + max + " characters");
         }
         return v.isEmpty() ? null : v;
+    }
+
+    /** The project header for an execution's context (Ch.8.2). The caller has checked access. */
+    @Transactional(readOnly = true)
+    public Optional<ProjectHeader> header(UUID projectId) {
+        return projects.header(projectId);
     }
 
     /** True if the project has a research topic (prerequisite RESEARCH_TOPIC). The caller has checked access. */

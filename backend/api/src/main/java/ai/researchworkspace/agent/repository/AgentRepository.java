@@ -125,7 +125,7 @@ public class AgentRepository {
     public Optional<AgentRuntimeVersion> runtimeVersion(UUID versionId) {
         return jdbc.sql("""
                 SELECT v.agent_id, v.version, v.id, v.manifest_sha256, v.input_schema, v.output_schema,
-                       v.execution_config, v.prerequisites,
+                       v.execution_config, v.prerequisites, v.task_types,
                        (SELECT coalesce(jsonb_object_agg(t.tool_id, t.max_calls), '{}'::jsonb)
                         FROM agent_tools t WHERE t.agent_version_id = v.id) AS tools
                 FROM agent_versions v WHERE v.id = :v
@@ -137,7 +137,9 @@ public class AgentRepository {
                         json.readValue(rs.getString("output_schema"), MAP),
                         json.readValue(rs.getString("execution_config"), MAP),
                         json.readValue(rs.getString("tools"), INT_MAP),
-                        json.readValue(rs.getString("prerequisites"), LIST)))
+                        json.readValue(rs.getString("prerequisites"), LIST),
+                        rs.getArray("task_types") == null ? List.of()
+                                : List.of((String[]) rs.getArray("task_types").getArray())))
                 .optional();
     }
 

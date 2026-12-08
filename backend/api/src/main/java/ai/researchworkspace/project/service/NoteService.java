@@ -4,6 +4,7 @@ import ai.researchworkspace.common.domain.ApiException;
 import ai.researchworkspace.common.domain.Cursor;
 import ai.researchworkspace.common.domain.Page;
 import ai.researchworkspace.project.domain.Note;
+import ai.researchworkspace.project.domain.NoteHit;
 import ai.researchworkspace.project.domain.ProjectErrorCodes;
 import ai.researchworkspace.project.domain.ProjectRole;
 import ai.researchworkspace.project.repository.NoteRepository;
@@ -78,6 +79,20 @@ public class NoteService {
         if (!notes.delete(projectId, noteId)) {
             throw ApiException.notFound("Note not found");
         }
+    }
+
+    // ---- for other modules (callers have already checked project access) -------------------------------------
+
+    /** Notes matching a prepared tsquery (knowledge search, FR-10). */
+    @Transactional(readOnly = true)
+    public List<NoteHit> search(UUID projectId, String tsquery, int limit) {
+        return notes.search(projectId, tsquery, limit);
+    }
+
+    /** Notes marked visible to agents, newest first (execution context, Ch.8.2). */
+    @Transactional(readOnly = true)
+    public List<Note> visibleToAgents(UUID projectId, int limit) {
+        return notes.visibleToAgents(projectId, limit);
     }
 
     private static String body(String body) {

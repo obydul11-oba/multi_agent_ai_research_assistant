@@ -87,6 +87,13 @@ scripts/run-worker.sh                   # terminal 2: reads rw:agent-commands, r
 scripts/smoke-e2e-worker.py             # terminal 3: starts a Literature Review run and follows it to COMPLETED
 ```
 
+Review findings and search project knowledge (Knowledge Hub): with the API, `scripts/run-runtime.sh`,
+`scripts/run-worker.sh` and `scripts/run-ingestion-worker.sh` running,
+`(cd backend/agent-runtime && uv run python ../../scripts/smoke-knowledge.py)` ingests a paper, runs Literature
+Review twice and checks findings with verified evidence, review, sources, search, and the context of the second run.
+Compare embedding models on your own labelled pairs with
+`(cd backend/agent-runtime && uv run python -m agent_runtime.embeddings.benchmark benchmarks/sample-pairs.jsonl)`.
+
 Start the Python agent runtime (internal only, port 8000):
 
 ```bash

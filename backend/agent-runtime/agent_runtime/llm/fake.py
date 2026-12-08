@@ -112,7 +112,9 @@ def fake_output(schema: dict[str, Any], passages: list[dict], messages: list[dic
         for p in passages[:3]:
             quote = quote_of(p["text"])
             if quote:
-                claims.append({"statement": f"The passage on page {p.get('page_start', '?')} states: {quote[:80]}",
+                # The statement restates a word-boundary prefix of the quote, so the fake judge finds it supported
+                # and the numeric check sees no number the quote lacks (Ch.24.4).
+                claims.append({"statement": f"The source reports: {quote_of(quote, 80)}",
                                "finding_type": "SUPPORTED",
                                "evidence": [{"chunk_id": p["chunk_id"], "quote": quote}]})
         claims.append({"statement": "These passages may not be comparable without further review.",

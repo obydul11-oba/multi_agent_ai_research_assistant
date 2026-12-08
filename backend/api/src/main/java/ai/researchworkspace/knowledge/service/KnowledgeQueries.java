@@ -1,6 +1,9 @@
 package ai.researchworkspace.knowledge.service;
 
+import ai.researchworkspace.knowledge.domain.ContextFinding;
+import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.domain.Passage;
+import ai.researchworkspace.knowledge.repository.FindingRepository;
 import ai.researchworkspace.knowledge.repository.KnowledgeRepository;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -16,9 +19,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class KnowledgeQueries {
     private final KnowledgeRepository knowledge;
+    private final FindingRepository findings;
 
-    public KnowledgeQueries(KnowledgeRepository knowledge) {
+    public KnowledgeQueries(KnowledgeRepository knowledge, FindingRepository findings) {
         this.knowledge = knowledge;
+        this.findings = findings;
     }
 
     /** Findings with review status APPROVED (prerequisite APPROVED_FINDINGS). */
@@ -38,13 +43,15 @@ public class KnowledgeQueries {
      *
      * @param embeddings one query vector per query (same order) or null for lexical-only search
      */
-    public List<Passage> search(UUID projectId, Collection<UUID> documentIds, List<String> queries,
-                                List<List<Double>> embeddings, String embeddingModel, int limit) {
+    public List<Passage> search(UUID projectId, Collection<UUID> documentIds, Collection<String> chunkTypes,
+                                List<String> queries, List<List<Double>> embeddings, String embeddingModel,
+                                int limit) {
         Map<UUID, Passage> byId = new HashMap<>();
         Map<UUID, Double> score = new LinkedHashMap<>();
         for (int i = 0; i < queries.size(); i++) {
             String vector = embeddings == null ? null : toVector(embeddings.get(i));
-            List<Passage> hits = knowledge.search(projectId, documentIds, queries.get(i), vector, embeddingModel, limit);
+            List<Passage> hits = knowledge.search(projectId, documentIds, chunkTypes, queries.get(i), vector,
+                    embeddingModel, limit);
             for (int rank = 0; rank < hits.size(); rank++) {
                 Passage p = hits.get(rank);
                 byId.putIfAbsent(p.chunkId(), p);
@@ -53,15 +60,21 @@ public class KnowledgeQueries {
         }
         List<Passage> out = new ArrayList<>();
         score.entrySet().stream().sorted(Map.Entry.<UUID, Double>comparingByValue().reversed()).limit(limit)
-                .forEach(e -> {
-                    Passage p = byId.get(e.getKey());
-                    out.add(new Passage(p.chunkId(), p.documentId(), p.title(), p.pageStart(), p.section(), p.text(),
-                            e.getValue()));
-                });
+                .forEach(e -> out.add(byId.get(e.getKey()).withScore(e.getValue())));
         return out;
     }
 
-    private static String toVector(List<Double> v) {
+    /** Documents of the scope that retrieval cannot read (Ch.8.2 {@code omittedDocuments}). */
+    public List<DocumentAvailability> unavailableDocuments(UUID projectId, Collection<UUID> documentIds) {
+        return knowledge.unavailable(projectId, documentIds);
+    }
+
+    /** APPROVED findings for an execution's context, SUPPORTED first (Ch.8.2, Ch.15.2). */
+    public List<ContextFinding> approvedFindingsForContext(UUID projectId, int limit) {
+        return findings.approvedForContext(projectId, limit);
+    }
+
+    static String toVector(List<Double> v) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < v.size(); i++) {
             sb.append(i == 0 ? "" : ",").append(v.get(i));

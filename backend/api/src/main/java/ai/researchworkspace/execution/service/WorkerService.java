@@ -17,7 +17,12 @@ import ai.researchworkspace.execution.repository.ExecutionRepository;
 import ai.researchworkspace.execution.domain.WorkerReports.ToolLog;
 import ai.researchworkspace.execution.domain.WorkerReports.Usage;
 import ai.researchworkspace.execution.service.GrantTokens.Grant;
+import ai.researchworkspace.knowledge.domain.DocumentAvailability;
+import ai.researchworkspace.knowledge.domain.Evidence;
 import ai.researchworkspace.knowledge.domain.Passage;
+import ai.researchworkspace.knowledge.domain.ProposedFinding;
+import ai.researchworkspace.knowledge.domain.ProposedFinding.ProposedEvidence;
+import ai.researchworkspace.knowledge.service.FindingRecorder;
 import ai.researchworkspace.knowledge.service.KnowledgeQueries;
 import java.time.Clock;
 import java.time.Duration;
@@ -55,7 +60,14 @@ public class WorkerService {
     /** Final or suspended outcome of an attempt (Ch.19.5 result body). */
     public record Result(String status, Map<String, Object> output, Map<String, Object> question,
                          List<String> validationNotes, Map<String, Object> contextManifest, String errorClass,
-                         String errorCode, String errorMessage, Integer retryAfterSeconds) {}
+                         String errorCode, String errorMessage, Integer retryAfterSeconds,
+                         List<EvidenceCheck> evidenceChecks) {}
+
+    /** The runtime's entailment verdict for one evidence item of one claim (Ch.24.3, Ch.24.4). */
+    public record EvidenceCheck(int claimIndex, int evidenceIndex, String verdict, Map<String, Object> verifier) {}
+
+    /** Passages for a worker search, and the selected documents that could not be searched (Ch.8.2). */
+    public record SearchResult(List<Passage> passages, List<DocumentAvailability> omittedDocuments) {}
 
     private final ExecutionRepository executions;
     private final ExecutionLifecycle lifecycle;
@@ -64,6 +76,7 @@ public class WorkerService {
     private final AgentCatalogService agents;
     private final ConversationService conversations;
     private final KnowledgeQueries knowledge;
+    private final FindingRecorder findings;
     private final SchemaValidator schemas;
     private final ExecutionLimits limits;
     private final Clock clock;
@@ -71,7 +84,7 @@ public class WorkerService {
 
     public WorkerService(ExecutionRepository executions, ExecutionLifecycle lifecycle, ExecutionEvents events,
                          GrantTokens grants, AgentCatalogService agents, ConversationService conversations,
-                         KnowledgeQueries knowledge, SchemaValidator schemas, ExecutionLimits limits, Clock clock,
+                         KnowledgeQueries knowledge, FindingRecorder findings, SchemaValidator schemas, ExecutionLimits limits, Clock clock,
                          JsonMapper json) {
         this.executions = executions;
         this.lifecycle = lifecycle;
@@ -80,6 +93,7 @@ public class WorkerService {
         this.agents = agents;
         this.conversations = conversations;
         this.knowledge = knowledge;
+        this.findings = findings;
         this.schemas = schemas;
         this.limits = limits;
         this.clock = clock;
@@ -171,8 +185,9 @@ public class WorkerService {
      * cannot widen either. The grant's attempt must still be running.
      */
     @Transactional(readOnly = true)
-    public List<Passage> searchKnowledge(String grantToken, UUID executionId, List<String> queries, Integer limit,
-                                         List<List<Double>> embeddings, String embeddingModel) {
+    public SearchResult searchKnowledge(String grantToken, UUID executionId, List<String> queries, Integer limit,
+                                        List<List<Double>> embeddings, String embeddingModel,
+                                        List<UUID> documentIds, List<String> chunkTypes) {
         Grant g = grants.verifyExecution(grantToken, executionId);
         Execution e = executions.find(executionId).orElseThrow(() -> ApiException.notFound("Execution not found"));
         if (!e.projectId().equals(g.projectId())) {
@@ -195,11 +210,30 @@ public class WorkerService {
                         + "-dimension vector per query and an embeddingModel");
             }
         }
-        return knowledge.search(g.projectId(), documentScope(e.input()), queries, embeddings, embeddingModel, n);
+        if (chunkTypes != null && (chunkTypes.isEmpty() || !CHUNK_TYPES.containsAll(chunkTypes))) {
+            throw ApiException.badRequest("chunkTypes must be a non-empty subset of " + CHUNK_TYPES);
+        }
+        Set<UUID> scope = documentScope(e.input());
+        if (documentIds != null) {
+            if (documentIds.isEmpty() || documentIds.size() > MAX_PASSAGES || documentIds.contains(null)) {
+                throw ApiException.badRequest("documentIds must hold 1-" + MAX_PASSAGES + " ids");
+            }
+            if (scope != null && !scope.containsAll(documentIds)) {
+                throw new ApiException(403, ExecutionErrorCodes.GRANT_INVALID,
+                        "documentIds must stay inside the execution's selected documents");
+            }
+            scope = new LinkedHashSet<>(documentIds);
+        }
+        List<Passage> passages = knowledge.search(g.projectId(), scope, chunkTypes, queries, embeddings,
+                embeddingModel, n);
+        return new SearchResult(passages, scope == null ? List.of() : knowledge.unavailableDocuments(g.projectId(),
+                scope));
     }
 
+    static final Set<String> CHUNK_TYPES = Set.of("TEXT", "TABLE", "ABSTRACT", "CAPTION", "REFERENCE");
+
     /** Documents named by the execution input ({@code document_ids} / {@code document_id}), or null for all. */
-    private static Set<UUID> documentScope(Map<String, Object> input) {
+    static Set<UUID> documentScope(Map<String, Object> input) {
         Set<UUID> ids = new LinkedHashSet<>();
         if (input != null && input.get("document_ids") instanceof List<?> list) {
             list.forEach(o -> ids.add(UUID.fromString(String.valueOf(o))));
@@ -333,10 +367,13 @@ public class WorkerService {
             lifecycle.cancel(e);
             return ExecutionStatus.CANCELLED;
         }
+        List<UUID> findingIds = findings.recordProposed(e.projectId(), e.id(),
+                proposed(output, r.evidenceChecks(), version.findingCategory()));
         executions.complete(e.id(), r.contextManifest());
         String summary = output.get("summary") instanceof String s && !s.isBlank() ? s : "The run completed.";
         conversations.appendFromExecution(e.projectId(), e.conversationId(), Message.AuthorType.AGENT, summary, e.id());
-        lifecycle.status(e.id(), ExecutionStatus.COMPLETED, Map.of("outputId", outputId.toString()));
+        lifecycle.status(e.id(), ExecutionStatus.COMPLETED, Map.of("outputId", outputId.toString(),
+                "findingCount", findingIds.size()));
         return ExecutionStatus.COMPLETED;
     }
 
@@ -356,6 +393,42 @@ public class WorkerService {
         events.append(e.id(), ExecutionEvent.QUESTION, Map.of("question", question));
         lifecycle.status(e.id(), ExecutionStatus.WAITING_FOR_USER, Map.of());
         return ExecutionStatus.WAITING_FOR_USER;
+    }
+
+    /**
+     * The output's claims as PROPOSED findings (Ch.13.1 step 13). The verdict of each evidence item comes from the
+     * runtime's checks; an item without one is UNCHECKED. The category is the agent's task type (gap: claims carry no
+     * category). The Knowledge Hub re-locates quotes and applies Ch.24.2 itself.
+     */
+    static List<ProposedFinding> proposed(Map<String, Object> output, List<EvidenceCheck> checks, String category) {
+        Map<String, EvidenceCheck> byPosition = new LinkedHashMap<>();
+        if (checks != null) {
+            checks.stream().filter(Objects::nonNull)
+                    .forEach(c -> byPosition.put(c.claimIndex() + ":" + c.evidenceIndex(), c));
+        }
+        List<ProposedFinding> out = new ArrayList<>();
+        if (!(output.get("claims") instanceof List<?> claims)) {
+            return out;
+        }
+        for (int i = 0; i < claims.size(); i++) {
+            if (!(claims.get(i) instanceof Map<?, ?> claim) || !(claim.get("statement") instanceof String statement)
+                    || !(claim.get("finding_type") instanceof String type)) {
+                continue;
+            }
+            List<ProposedEvidence> evidence = new ArrayList<>();
+            if (claim.get("evidence") instanceof List<?> refs) {
+                for (int j = 0; j < refs.size(); j++) {
+                    if (refs.get(j) instanceof Map<?, ?> ref && ref.get("chunk_id") != null) {
+                        EvidenceCheck c = byPosition.get(i + ":" + j);
+                        evidence.add(new ProposedEvidence(UUID.fromString(ref.get("chunk_id").toString()),
+                                ref.get("quote") == null ? null : ref.get("quote").toString(),
+                                c == null ? Evidence.UNCHECKED : c.verdict(), c == null ? null : c.verifier()));
+                    }
+                }
+            }
+            out.add(new ProposedFinding(type, category, statement, Map.of("claimIndex", i), evidence));
+        }
+        return out;
     }
 
     /** Chunk ids cited as evidence by claims (AgentOutput.claims[].evidence[].chunk_id). */

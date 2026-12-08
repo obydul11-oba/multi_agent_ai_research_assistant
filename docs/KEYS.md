@@ -37,6 +37,7 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `LLM_BASE_URL`, `LLM_API_KEY` | Only if `LLM_PROVIDER=openai_compatible` | U05 | Any OpenAI-compatible endpoint, e.g. a local Ollama at `http://localhost:11434/v1` (key can be blank). |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | No (`fake`, `BAAI/bge-m3`) | U10 | `fake` (default: hash-based, deterministic, no download) or `bge-m3` (local, no key; `scripts/fetch-models.sh --bge` installs it and downloads about 2.3 GB). The model name is stored with every vector; changing it needs re-embedding. |
 | `EMBEDDING_DEVICE`, `EMBEDDING_BATCH` | No (library default, 32) | U10 | Device for BGE-M3 (`cpu`, `cuda`) and texts per embedding call. |
+| `VERIFICATION_ENABLED` | No (`true`) | U11 | Evidence verification after each run (Ch.24.3): one `fast`-alias LLM call judges every quote, plus a numeric check. `false` leaves every verdict UNCHECKED (nothing is downgraded). Uses the LLM provider's key, no key of its own; with `LLM_PROVIDER=fake` a word-overlap judge stands in. |
 | `PDF_PARSER` | No (`auto`) | U10 | `auto` uses Docling when installed (`scripts/fetch-models.sh`), else `pypdf`; `docling` or `pypdf` forces one. |
 | `DOCLING_ARTIFACTS_PATH` | No | U10 | Folder of the Docling models; `scripts/run-ingestion-worker.sh` sets it to `backend/agent-runtime/models/docling` when that exists. |
 | `PARSER_TIMEOUT_S`, `PARSER_MEMORY_MB` | No (600, 0 = no limit) | U10 | Time and address-space limit of one parse in its sandboxed process. |
