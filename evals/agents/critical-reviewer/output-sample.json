@@ -1,0 +1,7 @@
+{
+  "issues": [
+    {"severity": "MAJOR", "category": "ARGUMENT", "location": {"quote": "Yields rose by 40% in all treated fields, which proves that the new fungicide causes higher yields."}},
+    {"severity": "MAJOR", "category": "METHOD", "location": {"quote": "The control fields were chosen by the farmers themselves."}},
+    {"severity": "MINOR", "category": "CITATION", "location": {"quote": "Earlier studies found similar effects (Smith, 2019)."}}
+  ]
+}

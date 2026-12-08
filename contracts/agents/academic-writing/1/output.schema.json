@@ -3,7 +3,7 @@
     "CitationLink": {
       "additionalProperties": false,
       "properties": {
-        "finding_id": {
+        "document_id": {
           "anyOf": [
             {
               "type": "string"
@@ -13,7 +13,12 @@
             }
           ],
           "default": null,
-          "title": "Finding Id"
+          "title": "Document Id"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
         },
         "marker": {
           "title": "Marker",
@@ -143,6 +148,11 @@
       "title": "Claims",
       "type": "array"
     },
+    "disclosure": {
+      "default": "",
+      "title": "Disclosure",
+      "type": "string"
+    },
     "handoffs": {
       "items": {
         "$ref": "#/$defs/HandoffProposal"
@@ -164,11 +174,26 @@
       "title": "Needs Source",
       "type": "array"
     },
+    "preservation_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Preservation Notes",
+      "type": "array"
+    },
+    "references": {
+      "items": {
+        "type": "string"
+      },
+      "title": "References",
+      "type": "array"
+    },
     "summary": {
       "title": "Summary",
       "type": "string"
     },
     "text": {
+      "minLength": 1,
       "title": "Text",
       "type": "string"
     }

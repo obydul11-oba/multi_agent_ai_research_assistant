@@ -84,6 +84,8 @@ final class OutputRenderer {
         methodology(md, payload);
         datasets(md, payload);
         statistics(md, payload);
+        writing(md, payload);
+        review(md, payload);
         if (payload.get("claims") instanceof List<?> claims && !claims.isEmpty()) {
             md.append("\n## Claims\n\n");
             for (Object o : claims) {
@@ -256,6 +258,78 @@ final class OutputRenderer {
         if (payload.get("chart_spec") instanceof Map<?, ?> chart) {
             md.append("\n_A chart was produced (").append(text(chart.get("title")).isBlank() ? "Vega-Lite"
                     : text(chart.get("title"))).append("); open the result in the workspace to view it._\n");
+        }
+    }
+
+    /** Ch.12.10: the text with its [needs source] marks, the disclosure, changes, citation keys and references. */
+    private static void writing(StringBuilder md, Map<String, Object> payload) {
+        if (!(payload.get("text") instanceof String body) || !payload.containsKey("citation_map")) {
+            return;
+        }
+        if (payload.get("disclosure") instanceof String d && !d.isBlank()) {
+            md.append("\n> ").append(d).append("\n");
+        }
+        md.append("\n## Text\n\n").append(body.strip()).append("\n");
+        list(md, "Changes", payload.get("change_rationale"));
+        list(md, "Needs a source", payload.get("needs_source"));
+        if (payload.get("citation_map") instanceof List<?> map && !map.isEmpty()) {
+            md.append("\n## Citations\n\n| Key | Source |\n|---|---|\n");
+            for (Object o : map) {
+                if (o instanceof Map<?, ?> c) {
+                    md.append("| ").append(cell(text(c.get("marker")))).append(" | ")
+                            .append(cell(text(c.get("label")))).append(" |\n");
+                }
+            }
+        }
+        list(md, "References", payload.get("references"));
+        list(md, "Meaning check", payload.get("preservation_notes"));
+    }
+
+    /** Ch.12.11: issues with severity and location, unsupported claims and the citation check table. */
+    private static void review(StringBuilder md, Map<String, Object> payload) {
+        if (!(payload.get("issues") instanceof List<?> issues) || !payload.containsKey("citation_checks")) {
+            return;
+        }
+        list(md, "Strengths", payload.get("strengths"));
+        md.append("\n## Issues\n\n");
+        if (issues.isEmpty()) {
+            md.append("No issue was found at a located position.\n");
+        }
+        int n = 0;
+        for (Object o : issues) {
+            if (o instanceof Map<?, ?> i) {
+                Map<?, ?> loc = i.get("location") instanceof Map<?, ?> l ? l : Map.of();
+                String where = (loc.get("page") != null ? "p. " + loc.get("page") : "")
+                        + (loc.get("section") != null ? (loc.get("page") != null ? ", " : "") + loc.get("section") : "");
+                md.append(++n).append(". **").append(text(i.get("severity"))).append("** (")
+                        .append(text(i.get("category")).toLowerCase(java.util.Locale.ROOT)).append(")")
+                        .append(where.isEmpty() ? "" : " at " + where).append(": ").append(text(i.get("explanation")))
+                        .append("\n   > ").append(cell(text(loc.get("quote"))))
+                        .append("\n   - Suggestion: ").append(text(i.get("suggestion"))).append("\n");
+                if (i.get("flags") instanceof List<?> flags && !flags.isEmpty()) {
+                    md.append("   - Platform checks: ").append(joined(flags)).append("\n");
+                }
+            }
+        }
+        if (payload.get("unsupported_claims") instanceof List<?> claims && !claims.isEmpty()) {
+            md.append("\n## Unsupported claims\n\n");
+            for (Object o : claims) {
+                if (o instanceof Map<?, ?> c) {
+                    md.append("- \"").append(cell(text(c.get("quote")))).append("\"")
+                            .append(c.get("page") != null ? " (p. " + c.get("page") + ")" : "").append(": ")
+                            .append(text(c.get("reason"))).append("\n");
+                }
+            }
+        }
+        if (payload.get("citation_checks") instanceof List<?> checks && !checks.isEmpty()) {
+            md.append("\n## Citation checks\n\n| Reference | DOI | Status | Checked by |\n|---|---|---|---|\n");
+            for (Object o : checks) {
+                if (o instanceof Map<?, ?> c) {
+                    md.append("| ").append(cell(text(c.get("reference")))).append(" | ")
+                            .append(cell(text(c.get("doi")))).append(" | ").append(cell(text(c.get("status"))))
+                            .append(" | ").append(cell(text(c.get("checked_by")))).append(" |\n");
+                }
+            }
         }
     }
 

@@ -1,5 +1,17 @@
 {
   "$defs": {
+    "CitationStyle": {
+      "enum": [
+        "apa",
+        "ieee",
+        "bibtex",
+        "harvard",
+        "mla",
+        "chicago"
+      ],
+      "title": "CitationStyle",
+      "type": "string"
+    },
     "SectionType": {
       "enum": [
         "ABSTRACT",
@@ -23,6 +35,18 @@
       },
       "maxItems": 200,
       "title": "Allowed Source Ids",
+      "type": "array"
+    },
+    "citation_style": {
+      "$ref": "#/$defs/CitationStyle",
+      "default": "apa"
+    },
+    "document_ids": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Document Ids",
       "type": "array"
     },
     "draft_text": {

@@ -424,6 +424,58 @@ class KnowledgeIntegrationTest {
     }
 
     @Test
+    void contextOffersCitableSourcesAndAWritingRunMayOnlyNameSourcesOfTheProject() throws Exception {
+        UUID candidate = source("Older candidate paper", "CANDIDATE", null, "2026-01-01T00:00:00Z");
+        UUID included = source("Included paper", "INCLUDED", null, "2026-01-02T00:00:00Z");
+        source("Excluded paper", "EXCLUDED", null, "2026-01-03T00:00:00Z");
+        source("Duplicate of the candidate", "CANDIDATE", candidate, "2026-01-04T00:00:00Z");
+        jdbc.sql("UPDATE documents SET source_id = :s WHERE id = :d").param("s", candidate).param("d", doc).update();
+
+        UUID run = startAndQueue();
+        internal(get("/internal/v1/executions/" + run + "/context").header(GRANT, grant(claim(run))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sources.length()").value(2))
+                .andExpect(jsonPath("$.sources[0].sourceId").value(included.toString()))
+                .andExpect(jsonPath("$.sources[0].inclusion").value("INCLUDED"))
+                .andExpect(jsonPath("$.sources[0].documentId").doesNotExist())
+                .andExpect(jsonPath("$.sources[1].sourceId").value(candidate.toString()))
+                .andExpect(jsonPath("$.sources[1].documentId").value(doc.toString()))
+                .andExpect(jsonPath("$.sources[1].authors[0]").value("A. Rao"))
+                .andExpect(jsonPath("$.sources[1].year").value(2022));
+
+        // allowed_source_ids must name sources of this project (Ch.12.10).
+        TestAgents.agent(jdbc, catalog, "test-writing", "writing", List.of("writing.draft"), List.of("DRAFT_WRITING"),
+                "[]", "academic-writing");
+        String start = "/api/v1/projects/" + projectId + "/executions";
+        String writing = JsonPath.read(body(mvc.perform(owner.apply(post("/api/v1/projects/" + projectId
+                        + "/conversations")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"agentId\":\"test-writing\",\"title\":\"Abstract\"}"))
+                .andExpect(status().isCreated()).andReturn()), "$.id");
+        for (var c : List.of(Map.entry(UUID.randomUUID(), 400), Map.entry(included, 202))) {
+            MvcResult r = mvc.perform(owner.apply(post(start)).header("Idempotency-Key", "k-" + UUID.randomUUID())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(JSON.writeValueAsString(Map.of("agentId", "test-writing", "conversationId", writing,
+                                    "input", Map.of(
+                                    "section_type", "ABSTRACT", "draft_text", "A short draft.",
+                                    "allowed_source_ids", List.of(c.getKey().toString()))))))
+                    .andExpect(status().is(c.getValue())).andReturn();
+            if (c.getValue() == 400) {
+                assertThat(body(r)).contains("sources not found in this project");
+            }
+        }
+    }
+
+    UUID source(String title, String inclusion, UUID duplicateOf, String createdAt) {
+        return jdbc.sql("""
+                INSERT INTO project_sources (project_id, source_type, title, authors, publication_year,
+                    title_fingerprint, inclusion, duplicate_of_id, created_at)
+                VALUES (:p, 'PAPER', :t, '["A. Rao"]', 2022, lower(:t), :i, :dup, cast(:at AS timestamptz))
+                RETURNING id
+                """).param("p", projectId).param("t", title).param("i", inclusion).param("dup", duplicateOf)
+                .param("at", createdAt).query(UUID.class).single();
+    }
+
+    @Test
     void contextReportsUnreadableSelectedDocumentsAndRecentMessages() throws Exception {
         UUID failed = TestAgents.document(jdbc, projectId, owner.id(), "READY");
         for (int i = 1; i <= 8; i++) {

@@ -45,7 +45,8 @@ class BaseAgent(ABC):
     @abstractmethod
     def task_prompt(self, data: BaseModel) -> str: ...
 
-    def build_messages(self, data: BaseModel, passages: list[Passage], knowledge: str = "") -> list[dict]:
+    def build_messages(self, data: BaseModel, passages: list[Passage], knowledge: str = "",
+                       facts: dict | None = None) -> list[dict]:
         """Passages come first, in the first <untrusted_data> block; project knowledge follows (Ch.8.2)."""
         # Escaping "<" stops document text from closing the delimiter.
         blob = json.dumps([p.model_dump(exclude_none=True) for p in passages]).replace("<", "\\u003c")
@@ -124,6 +125,34 @@ class BaseAgent(ABC):
                      ) -> tuple[AgentOutput, list[str]]:
         """Checks the output against what the tools actually returned in this run. ``tool_records`` holds one
         ``{tool_id, arguments, outcome, data, at}`` per call, in call order. Default: nothing to check."""
+        return output, []
+
+    # ---- run facts, whole documents and platform citation checks (U20) ---------------------------------------
+
+    def full_document(self, data: BaseModel) -> str | None:
+        """A document the engine reads whole, in reading order, instead of searching (e.g. the paper under review).
+        Its chunks become the passages. None: retrieve by search as usual."""
+        return None
+
+    def run_facts(self, context: dict | None, passages: list[Passage], data: BaseModel) -> dict:
+        """JSON facts fixed at retrieval for this run (e.g. the citation keys of the project's sources); passed to
+        ``build_messages`` and ``verify_run``. Default: none."""
+        return {}
+
+    def verify_run(self, output: AgentOutput, data: BaseModel, passages: list[Passage], tool_records: list[dict],
+                   facts: dict) -> tuple[AgentOutput, list[str]]:
+        """Last deterministic pass of ``validate`` with everything the run saw. Default: unchanged."""
+        return output, []
+
+    def platform_citations(self, output: AgentOutput, data: BaseModel) -> list[dict]:
+        """References the platform itself verifies after validation (Ch.24.4-24.5), as ``{doi, title, authors,
+        year}``; needs a SourceVerifier. Default: none."""
+        return []
+
+    def apply_source_checks(self, output: AgentOutput, refs: list[dict], checks: list[dict]
+                            ) -> tuple[AgentOutput, list[str]]:
+        """Folds the platform's checks of ``platform_citations`` (``candidateIndex``, ``status``, ``registry``,
+        ``mismatches``) into the output."""
         return output, []
 
 

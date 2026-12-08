@@ -1,8 +1,21 @@
 {
   "$defs": {
+    "CheckedBy": {
+      "enum": [
+        "TOOL",
+        "PLATFORM",
+        "NOT_CHECKED"
+      ],
+      "title": "CheckedBy",
+      "type": "string"
+    },
     "CitationCheck": {
       "additionalProperties": false,
       "properties": {
+        "checked_by": {
+          "$ref": "#/$defs/CheckedBy",
+          "default": "NOT_CHECKED"
+        },
         "doi": {
           "anyOf": [
             {
@@ -30,6 +43,18 @@
         "reference": {
           "title": "Reference",
           "type": "string"
+        },
+        "registry": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Registry"
         },
         "status": {
           "$ref": "#/$defs/CitationStatus"
@@ -134,6 +159,27 @@
       "title": "HandoffProposal",
       "type": "object"
     },
+    "IssueCategory": {
+      "enum": [
+        "ARGUMENT",
+        "EVIDENCE",
+        "METHOD",
+        "CONSISTENCY",
+        "LIMITATION",
+        "CITATION",
+        "CLARITY",
+        "OTHER"
+      ],
+      "title": "IssueCategory",
+      "type": "string"
+    },
+    "IssueFlag": {
+      "enum": [
+        "HARSH_WORDING"
+      ],
+      "title": "IssueFlag",
+      "type": "string"
+    },
     "IssueSeverity": {
       "enum": [
         "MAJOR",
@@ -187,6 +233,10 @@
     "ReviewIssue": {
       "additionalProperties": false,
       "properties": {
+        "category": {
+          "$ref": "#/$defs/IssueCategory",
+          "default": "OTHER"
+        },
         "evidence": {
           "items": {
             "$ref": "#/$defs/EvidenceRef"
@@ -195,8 +245,16 @@
           "type": "array"
         },
         "explanation": {
+          "minLength": 20,
           "title": "Explanation",
           "type": "string"
+        },
+        "flags": {
+          "items": {
+            "$ref": "#/$defs/IssueFlag"
+          },
+          "title": "Flags",
+          "type": "array"
         },
         "location": {
           "$ref": "#/$defs/Location"
@@ -205,6 +263,7 @@
           "$ref": "#/$defs/IssueSeverity"
         },
         "suggestion": {
+          "minLength": 20,
           "title": "Suggestion",
           "type": "string"
         }
@@ -216,6 +275,41 @@
         "suggestion"
       ],
       "title": "ReviewIssue",
+      "type": "object"
+    },
+    "UnsupportedClaim": {
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "quote": {
+          "maxLength": 600,
+          "minLength": 5,
+          "title": "Quote",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 10,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "quote",
+        "reason"
+      ],
+      "title": "UnsupportedClaim",
       "type": "object"
     }
   },
@@ -256,13 +350,20 @@
       "title": "Limitations",
       "type": "array"
     },
+    "strengths": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Strengths",
+      "type": "array"
+    },
     "summary": {
       "title": "Summary",
       "type": "string"
     },
     "unsupported_claims": {
       "items": {
-        "type": "string"
+        "$ref": "#/$defs/UnsupportedClaim"
       },
       "title": "Unsupported Claims",
       "type": "array"

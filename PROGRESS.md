@@ -27,12 +27,12 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U17 | Frontend knowledge and results | DONE |
 | U18 | Agents: Question/Hypothesis and Methodology | DONE |
 | U19 | Agents: Dataset Discovery and Statistical Analysis | DONE |
-| U20 | Agents: Academic Writing and Critical Reviewer | TODO |
+| U20 | Agents: Academic Writing and Critical Reviewer | DONE |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 226 tests, 0 failures, 0 skipped
-(`cd backend/api && mvn -B clean test`); Python 244 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept; web 60 unit tests (`cd frontend && npm test`) and 13 Playwright journeys
+**Test suites (2026-12-08, Docker available):** Java 229 tests, 0 failures, 0 skipped
+(`cd backend/api && mvn -B clean test`); Python 272 passed (`cd backend/agent-runtime && uv run pytest`);
+`uv run lint-imports`: 3 contracts kept; web 66 unit tests (`cd frontend && npm test`) and 14 Playwright journeys
 (`npm run e2e`, needs the API, runtime, agent worker and ingestion worker running).
 
 ## U00: Environment and repository bootstrap
@@ -1330,6 +1330,108 @@ scripts/publish-catalog.sh --activate            # activates dataset-discovery@1
 
 **Next unit**: U20, Agents: Academic Writing and Critical Reviewer.
 
+## U20: Agents: Academic Writing and Critical Reviewer
+
+**Built** (blueprint Ch.12.10-12.11, Ch.24.4-24.5)
+- Core: the run context (`GET /internal/v1/executions/{id}/context`) also lists the project's citable sources (D92):
+  not EXCLUDED, not a duplicate, INCLUDED first, at most 200, each with the newest live document linked to it.
+  A run's `allowed_source_ids` must name sources of the project (400 at start otherwise).
+- Academic Writing Agent (`academic-writing` 1.1.0, `agents/academic_writing.py`):
+  - Input: section type, draft text or outline, target style, citation style (APA default), allowed sources,
+    documents to draw on.
+  - Output: text, change rationale, citation map, statements needing a source, formatted references, meaning
+    check notes, the disclosure text.
+  - Governing rule (D93): the model cites with keys the platform assigns for the run, `[S1]` for project sources
+    (narrowed to the allowed ones) and `[D1]` for project documents no source record holds. After the run:
+    - unknown keys become `[needs source]`;
+    - reference-like strings the model added (author-year, numbered brackets, DOIs; A110) become the matching
+      source's key or `[needs source]`; the author's own draft citations are kept, and those matching no project
+      source are listed as a limitation;
+    - new factual sentences that cite nothing get `[needs source]` in the text (A108);
+    - the citation map, `needs_source` and references (`reference_formatter` styles) are rebuilt from the final
+      text;
+    - numbers in the draft missing from the revision are reported;
+    - the disclosure is the platform's fixed text, shown with every result ("the author is responsible for
+      disclosure").
+- Critical Research Reviewer Agent (`critical-reviewer` 1.1.0, `agents/critical_reviewer.py`):
+  - Reviews a pasted draft, or one project document read whole in reading order (up to 200 chunks / 40,000 tokens,
+    then a limitation).
+  - Output: strengths; issues with severity, category, location (page, section, verbatim quote), explanation,
+    evidence and suggestion; unsupported claims with quotes; a citation check table (D94).
+  - Governing rule, after the run:
+    - issues and claims whose quote is not in the reviewed text are removed;
+    - page and section come from the passage holding the quote;
+    - verdict sentences are removed from the summary and strengths, and a fixed "not a peer-review decision"
+      limitation is added (A109);
+    - harsh wording is flagged `HARSH_WORDING`, not rewritten.
+  - Citations (Ch.24.4-24.5): a status counts only when a citation tool checked it in this run (`checked_by`
+    TOOL), else UNVERIFIED / NOT_CHECKED. Every DOI found in the reviewed text is listed, and those no tool checked
+    are verified by the platform's `SourceVerifier` (PLATFORM).
+  - A reviewed draft with issues gets a proposal to revise it (`writing.revise`, mapped to Academic Writing).
+- Engine hooks (D95): `full_document` (read a document whole instead of searching), `run_facts` (JSON facts fixed
+  at retrieval, passed to the prompt and to the checks), `verify_run` (last step of `validate`),
+  `platform_citations` / `apply_source_checks` (references verified in `check`). Reviewed text, drafts and source
+  lists go to the model inside named `<untrusted_data>` blocks with `<` escaped.
+- Fake LLM (`llm/fake_writing.py`): each output breaks the rules once (unknown key, invented citation, uncited
+  fact; an unlocatable issue, harsh wording, a verdict, an unchecked status), so the platform's checks show.
+- Core Markdown and web result views (`features/results/WritingViews.tsx`):
+  - Writing: the author's responsibility first; the text with keys (hover shows the source) and highlighted
+    `[needs source]` marks; a copy button; what needs a source; the changes; the citation table and references;
+    meaning-check warnings.
+  - Review: "feedback, not a decision"; strengths; issues sorted by severity, with page, section and quote;
+    unsupported claims; the citation table with who checked each row.
+  - Markdown export includes both.
+- Agent forms: a source picker for `allowed_source_ids` (none chosen means every citable source). Enum fields are
+  now labelled by their name ("Section type"), not by their type's title (D96).
+- Evaluation:
+  - Writing: `python -m agent_runtime.evals.writing_citations gold.json output.json` (citation accuracy,
+    unsupported-claim rate, new sentences) with a gold sample; a meaning-preservation rubric
+    (`evals/agents/academic-writing/rubric.json`) for the two-rater scorer of U18.
+  - Review: `python -m agent_runtime.evals.review_detection seeded.json output.json` (detection rate on seeded
+    defects, false-positive rate) with a seeded draft (`evals/agents/critical-reviewer/seeded-sample.json`).
+
+**Tests**:
+- Python 272 (was 244):
+  - Writing: citation keys from sources and unlinked documents; the prompt blocks; unknown keys and invented
+    citations replaced; an added author-year citation mapped to its key; draft citations kept and reported; new
+    factual sentences marked (not unchanged ones or the author's own); map, references and disclosure rebuilt;
+    lost numbers; nothing to cite.
+  - Review: issue location in a draft and in a document (page and section); verdict sentences; harsh wording; the
+    revise proposal; citation statuses from tools only, DOIs in the text listed, the platform's check applied.
+  - End to end through the real engine for both agents, including a document read whole and cut at the budget.
+  - Both scorers.
+- Java 229 (was 226): citable sources in the context (order, exclusions, linked document); source ids checked at
+  start; Markdown for both formats.
+- Web 66 (was 60): both views, export sections, the source picker, field labels from names.
+- Playwright 14 (was 13): Discovery fills sources → the writing form offers them → the result shows the
+  disclosure, the `[S1]` key and `[needs source]` → a draft review shows located issues, no verdict, the citation
+  table and the revise follow-up. Axe runs on every screen.
+
+**Verified live** (Compose stack, API, runtime, agent and ingestion workers, catalog activated at 1.1.0):
+`smoke-writing-agents.py` 22/22:
+- Discovery fills the sources.
+- The writing run cites only the allowed source as `[S1]`; the invented citation and the unknown key become
+  `[needs source]`, and the uncited fact is marked.
+- APA reference from the source record; disclosure set; stored Markdown complete.
+- A foreign source id is refused (400).
+- Draft review: issues located, the unlocatable one removed; no verdict; the fake DOI NOT_FOUND by the agent's
+  tool; an unbacked status left NOT_CHECKED; revise proposal mapped to Academic Writing.
+- An uploaded paper is reviewed whole, with issues on page 1 and its reference DOI checked.
+
+14/14 Playwright journeys; `next build` succeeds.
+
+**Run and test**
+```bash
+scripts/publish-catalog.sh --activate            # activates academic-writing@1.1.0 and critical-reviewer@1.1.0
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-writing-agents.py)
+(cd backend/agent-runtime && uv run python -m agent_runtime.evals.review_detection \
+   ../../evals/agents/critical-reviewer/seeded-sample.json run-output.json)
+(cd backend/agent-runtime && uv run python -m agent_runtime.evals.writing_citations \
+   ../../evals/agents/academic-writing/gold-sample.json run-output.json)
+```
+
+**Next unit**: U21, Hardening and production readiness.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -1425,6 +1527,11 @@ scripts/publish-catalog.sh --activate            # activates dataset-discovery@1
 | D89 | U19 | `dataset_search` records gain `access_conditions`; the output gains `repositories_failed`; tool versions 1.1.0 | Ch.12.8 asks for access conditions and the agent must say when a repository could not be searched |
 | D90 | U19 | The statistical result is rebuilt by the platform after the run: results only from successful tool calls, assumptions need the checking call's id, ungrounded numbers make a claim UNVERIFIED; Dataset Discovery fields copied from the records | "No numbers the tools did not produce" and "licence copied or UNKNOWN" (Ch.12.8-12.9) are checked by code rather than trusted to the model; nothing is silently invented |
 | D91 | U19 | Tool records carry the `call_id`; the gateway returns an INPUT error's detail to the model | The statistics checks cite calls as evidence; a wrong column or parameter is something the model can correct in its next step |
+| D92 | U20 | The execution context also returns the project's citable sources (not excluded, not duplicates, INCLUDED first, at most 200, with the linked document) | "May cite only sources present in the project" (Ch.12.10) needs the runtime to know them; Ch.8.2's context lists no sources |
+| D93 | U20 | Academic Writing cites with run-scoped keys `[S1]`/`[D1]`; the platform rebuilds the citation map, `needs_source` and references and replaces what names no project source; input gains `citation_style` and `document_ids`; output gains `references`, `preservation_notes`, `disclosure`; both agents bumped to 1.1.0 | Keys make every citation checkable by code (Ch.24.5 "agents can cite only source ids"); the governing rule's `[needs source]` is then enforced, not hoped for |
+| D94 | U20 | Critical Reviewer output gains `strengths`, issue `category` and platform `flags`, unsupported claims as quote objects, and `checked_by`/`registry` on citation checks; the input takes a document or a draft, not both | The rule "each issue points to a location" and the citation table need structured, checkable fields; constructive feedback needs strengths |
+| D95 | U20 | Engine hooks `full_document`, `run_facts`, `verify_run`, `platform_citations`/`apply_source_checks`; a document under review is read whole (200 chunks, 40,000 tokens) instead of searched | A review must see the paper in order, and the checks need facts fixed at retrieval (citation keys, the reviewed text); additive, other agents unchanged |
+| D96 | U20 | Agent form fields are labelled by their own title or name, never by a referenced type's title; a source picker for `allowed_source_ids` | A `$ref` enum showed as "Sectiontype"; source ids typed by hand would be unusable |
 
 ## Assumptions
 
@@ -1537,6 +1644,10 @@ scripts/publish-catalog.sh --activate            # activates dataset-discovery@1
 | A105 | U19 | A number in the model's text is grounded when it is within half a unit of its last written digit of a tool value, a number in the input or the claim's own quote, or a common constant (0.05, 0.01, 0.001, 0.1, 0.2, 0.8, 0.9, 0.95, 0.99, 80, 90, 95, 99). |
 | A106 | U19 | Causal wording is an English pattern list (causes, leads to, results in, due to, improves, reduces, increases X, ...); a design counts as randomised when it says randomised, randomly assigned, RCT, controlled experiment or random assignment. The multiple-comparisons note counts hypothesis tests only (not descriptive, assumption checks or planning). |
 | A107 | U19 | Dataset search keeps a record whose modality or licence is unknown even when the person filtered on it (it gets a constraint note instead); a known value that contradicts the filter excludes it. |
+| A108 | U20 | A sentence is a new factual statement when it matches no draft sentence (similarity < 0.8, citation marks ignored), cites no key, and has a number or a factual cue (studies, evidence, shows, found, most, increase, causes, associated with, ...), unless it starts by speaking of the author's own work or text (this paper, we, our, in this, here, ...). English only. |
+| A109 | U20 | Verdict sentences: recommending acceptance, rejection, publication or major/minor revisions, "(not) publishable", "ready for publication", "should be published/accepted/rejected", "desk reject". Harsh words: a fixed English list (sloppy, worthless, nonsense, ...). |
+| A110 | U20 | Reference-like strings: "(Name, 2019)", "(Name et al., 2019; ...)", "Name et al. (2019)", numbered brackets "[12]", DOIs. One the model added maps to a key when its first author's family name and year match a citable source. |
+| A111 | U20 | The revise proposal is made for a reviewed draft with at least one located issue and at most 50,000 characters (the writing input limit). |
 
 ## Blueprint gaps to resolve in later units
 
@@ -1563,7 +1674,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 
 - The manifest hash (`manifestSha256`) covers the agent configuration, not its input and output schemas: a schema
   change without a version bump publishes as UNCHANGED and the Core keeps validating against the old schema. Bump
-  the manifest version whenever an agent's schemas change (done for U18 and U19; U20 must do the same).
+  the manifest version whenever an agent's schemas change (done for U18, U19 and U20).
 - The hypothesis checks (A99) and the ethics term list (A100) are English only.
 
 - Browser uploads need the web origin in `S3_CORS_ORIGINS` (D79); a bucket provisioned outside the Core
@@ -1605,3 +1716,10 @@ Found during the first full read (details in the analysis of 2026-12-07):
 - The dataset gold sample only shows the format; licence accuracy means something only on records checked by hand
   against the repositories.
 - Causal-wording and grounding checks (A105, A106) are English and pattern based.
+
+- The `[needs source]` detector (A108) and the verdict and harsh-word lists (A109) are English patterns: a factual
+  sentence without a cue word passes unmarked, and an unusual verdict phrasing is not removed. The model is told the
+  same rules; the patterns are a floor, not a proof.
+- Meaning preservation is checked automatically only for numbers; the rubric needs two human raters.
+- A document longer than 200 chunks or 40,000 tokens is reviewed up to that point (stated as a limitation).
+- With the fake scholarly provider, real DOIs in reviewed text stay UNVERIFIED (the fake cannot check them).

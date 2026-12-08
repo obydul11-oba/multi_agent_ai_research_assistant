@@ -69,6 +69,19 @@ def select_passages(passages: list[Passage], budget: int = BUDGETS["passages"],
     return kept, len(passages) - len(kept)
 
 
+def fit_in_order(passages: list[Passage], budget: int) -> tuple[list[Passage], int]:
+    """Keeps passages in the order given (reading order) until the budget is spent; returns them and how many were
+    left out. Used for a document read whole, where no document cap applies."""
+    kept, used = [], 0
+    for p in passages:
+        cost = tokens(p.text)
+        if used + cost > budget:
+            break
+        kept.append(p)
+        used += cost
+    return kept, len(passages) - len(kept)
+
+
 def _fit(items: list[dict], budget: int) -> tuple[list[dict], int]:
     """Keeps items in order while they fit."""
     out, used = [], 0

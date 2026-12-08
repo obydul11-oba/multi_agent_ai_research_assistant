@@ -1,0 +1,10 @@
+{
+  "about": "A draft with seeded defects (Ch.12.11 evaluation: detection rate on papers with seeded defects; false-positive rate). Each defect names the passage that holds it; an issue detects a defect when its location quote overlaps that passage. Score: python -m agent_runtime.evals.review_detection seeded.json output.json.",
+  "text": "Rice blast is the most important disease of rice worldwide. We sampled 12 fields in one district during a single wet season. Yields rose by 40% in all treated fields, which proves that the new fungicide causes higher yields. The control fields were chosen by the farmers themselves. Earlier studies found similar effects (Smith, 2019). In conclusion, the fungicide should be adopted in every rice-growing region.",
+  "defects": [
+    {"id": "overclaim", "type": "ARGUMENT", "quote": "which proves that the new fungicide causes higher yields"},
+    {"id": "selection-bias", "type": "METHOD", "quote": "The control fields were chosen by the farmers themselves."},
+    {"id": "generalisation", "type": "ARGUMENT", "quote": "the fungicide should be adopted in every rice-growing region"},
+    {"id": "single-season", "type": "LIMITATION", "quote": "during a single wet season"}
+  ]
+}

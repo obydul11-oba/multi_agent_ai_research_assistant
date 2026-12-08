@@ -18,6 +18,11 @@ export interface PickableDataFile {
   rowCount?: number;
 }
 
+export interface PickableSource {
+  sourceId: string;
+  label: string;
+}
+
 interface Props {
   fields: Field[];
   values: FormValues;
@@ -26,27 +31,31 @@ interface Props {
   documents: PickableDocument[];
   /** Ready data files of the project, for a `data_file_id` field. */
   dataFiles?: PickableDataFile[];
+  /** Citable project sources, for an `allowed_source_ids` field. */
+  sources?: PickableSource[];
   disabled?: boolean;
   /** Path prefix of nested fields, for error lookup. */
   prefix?: string;
 }
 
 /** Renders the fields of an agent's input schema (Ch.21.4 AgentComposer > SchemaForm, DocumentPicker). */
-export function SchemaForm({ fields, values, onChange, errors, documents, dataFiles = [], disabled, prefix = "" }: Props) {
+export function SchemaForm({ fields, values, onChange, errors, documents, dataFiles = [], sources = [], disabled,
+                            prefix = "" }: Props) {
   const set = (name: string, v: FormValue) => onChange({ ...values, [name]: v });
   return (
     <div className="space-y-4">
       {fields.map((f) => (
         <FieldInput key={f.name} field={f} value={values[f.name]} onChange={(v) => set(f.name, v)}
                     errors={errors} path={prefix + f.name} documents={documents} dataFiles={dataFiles}
-                    disabled={disabled} />
+                    sources={sources} disabled={disabled} />
       ))}
     </div>
   );
 }
 
-function FieldInput({ field: f, value, onChange, errors, path, documents, dataFiles, disabled }: {
+function FieldInput({ field: f, value, onChange, errors, path, documents, dataFiles, sources, disabled }: {
   dataFiles: PickableDataFile[];
+  sources: PickableSource[];
   field: Field;
   value: FormValue | undefined;
   onChange: (v: FormValue) => void;
@@ -105,6 +114,9 @@ function FieldInput({ field: f, value, onChange, errors, path, documents, dataFi
           ))}
         </SelectField>
       );
+    case "sources":
+      return <SourcePicker label={label} error={error} sources={sources} disabled={disabled}
+                           selected={Array.isArray(value) ? (value as string[]) : []} onChange={onChange} />;
     case "documents":
       return <DocumentPicker label={label} error={error} documents={documents} disabled={disabled}
                              max={f.maxItems} selected={Array.isArray(value) ? (value as string[]) : []}
@@ -158,6 +170,47 @@ function Checkbox({ label, hint, checked, onChange, disabled }: {
 }
 
 /** Ch.21.4 DocumentPicker: only documents agents can read (READY, PARTIAL) are offered. */
+/** Project sources the writer may cite; none chosen means all citable sources (Ch.12.10). */
+function SourcePicker({ label, error, sources, selected, onChange, disabled }: {
+  label: string;
+  error?: string;
+  sources: PickableSource[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const toggle = (sourceId: string, on: boolean) =>
+    onChange(on ? [...selected, sourceId] : selected.filter((s) => s !== sourceId));
+  return (
+    <fieldset aria-describedby={error ? `${id}-error` : `${id}-hint`} aria-invalid={error ? true : undefined}>
+      <legend className="text-sm font-medium text-slate-800">{label}</legend>
+      {sources.length === 0 ? (
+        <p id={`${id}-hint`} className="mt-1 text-sm text-slate-600">
+          The project has no sources yet. Add papers with Research Discovery or upload them in Documents.
+        </p>
+      ) : (
+        <>
+          <p id={`${id}-hint`} className="text-xs text-slate-600">
+            {selected.length ? `${selected.length} selected.` : "None selected: every source of the project may be cited."}
+          </p>
+          <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto rounded-md border border-slate-200 p-2">
+            {sources.map((s) => (
+              <li key={s.sourceId} className="flex items-center gap-2 text-sm">
+                <input id={`${id}-${s.sourceId}`} type="checkbox" disabled={disabled}
+                       checked={selected.includes(s.sourceId)} className="size-4 accent-indigo-700"
+                       onChange={(e) => toggle(s.sourceId, e.target.checked)} />
+                <label htmlFor={`${id}-${s.sourceId}`} className="truncate">{s.label}</label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {error && <p id={`${id}-error`} className="mt-1 text-xs font-medium text-red-700">{error}</p>}
+    </fieldset>
+  );
+}
+
 export function DocumentPicker({ label, error, documents, selected, onChange, disabled, max }: {
   label: string;
   error?: string;

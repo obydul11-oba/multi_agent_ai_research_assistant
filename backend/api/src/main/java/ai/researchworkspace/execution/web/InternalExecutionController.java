@@ -11,6 +11,7 @@ import ai.researchworkspace.execution.service.WorkerService.DocumentRead;
 import ai.researchworkspace.execution.service.WorkerService.EvidenceCheck;
 import ai.researchworkspace.execution.service.WorkerService.SourceCheck;
 import ai.researchworkspace.execution.service.WorkerService.SearchResult;
+import ai.researchworkspace.knowledge.domain.CitableSource;
 import ai.researchworkspace.knowledge.domain.ContextFinding;
 import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.domain.Passage;
@@ -149,7 +150,7 @@ class InternalExecutionController {
     /** Ch.8.2 context sources, bounded by the Core; the runtime applies the token budgets. */
     record ContextResponse(ProjectHeader project, List<NoteItem> notes, List<FindingItem> findings,
                            List<OutputItem> outputs, ConversationItem conversation,
-                           List<OmittedDocument> omittedDocuments) {
+                           List<OmittedDocument> omittedDocuments, List<CitableSource> sources) {
         static ContextResponse of(ExecutionContextService.Context c) {
             var conv = c.conversation();
             return new ContextResponse(c.project(),
@@ -161,7 +162,7 @@ class InternalExecutionController {
                     new ConversationItem(conv.summary(), conv.summaryThroughSeq(),
                             conv.recent().stream().map(MessageItem::of).toList(),
                             conv.pending().stream().map(MessageItem::of).toList()),
-                    c.unavailableDocuments().stream().map(OmittedDocument::of).toList());
+                    c.unavailableDocuments().stream().map(OmittedDocument::of).toList(), c.sources());
         }
     }
 

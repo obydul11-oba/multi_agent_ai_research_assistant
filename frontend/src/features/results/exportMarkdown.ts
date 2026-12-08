@@ -1,5 +1,6 @@
 import type { Passage } from "@/lib/api-client/types";
-import { datasets, FLAG_TEXT, hypotheses, methodology, researchQuestions, statistics, type Payload } from "./payload";
+import { datasets, FLAG_TEXT, hypotheses, methodology, researchQuestions, review, statistics, writing,
+         type Payload } from "./payload";
 
 /**
  * The result as Markdown for export (Ch.21.2 #11). UNVERIFIED claims are left out unless asked for (Ch.21.8), and
@@ -92,6 +93,35 @@ function agentSections(schemaId: string, raw: Record<string, unknown>): string[]
     }
     if (s.interpretation) out.push("## Interpretation", "", s.interpretation, "");
     if (s.multipleComparisons) out.push(`_Multiple comparisons: ${s.multipleComparisons}_`, "");
+  }
+  if (schemaId === "academic-writing/1") {
+    const w = writing(raw);
+    if (w.disclosure) out.push(`> ${w.disclosure}`, "");
+    out.push("## Text", "", w.text, "");
+    if (w.needsSource.length) out.push("## Needs a source", "", ...w.needsSource.map((x) => `- ${x}`), "");
+    if (w.changes.length) out.push("## What changed and why", "", ...w.changes.map((x) => `- ${x}`), "");
+    if (w.references.length) out.push("## References", "", ...w.references.map((x) => `- ${x}`), "");
+    if (w.preservation.length) out.push("## Meaning check", "", ...w.preservation.map((x) => `- ${x}`), "");
+  }
+  if (schemaId === "critical-reviewer/1") {
+    const r = review(raw);
+    out.push("_Feedback, not a peer-review decision._", "");
+    if (r.strengths.length) out.push("## Strengths", "", ...r.strengths.map((x) => `- ${x}`), "");
+    out.push("## Issues", "");
+    r.issues.forEach((i, n) => {
+      const where = [i.page ? `p. ${i.page}` : null, i.section].filter(Boolean).join(", ");
+      out.push(`${n + 1}. **${i.severity}** (${i.category.toLowerCase()})${where ? ` at ${where}` : ""}: ${i.explanation}`,
+               `   > ${cell(i.quote)}`, `   - Suggestion: ${i.suggestion}`);
+    });
+    out.push("");
+    if (r.unsupported.length) {
+      out.push("## Unsupported claims", "",
+               ...r.unsupported.map((c) => `- "${cell(c.quote)}"${c.page ? ` (p. ${c.page})` : ""}: ${c.reason}`), "");
+    }
+    if (r.citations.length) {
+      out.push("## Citation checks", "", "| Reference | DOI | Status | Checked by |", "|---|---|---|---|",
+               ...r.citations.map((c) => `| ${cell(c.reference)} | ${cell(c.doi ?? "–")} | ${c.status} | ${c.checkedBy} |`), "");
+    }
   }
   return out;
 }

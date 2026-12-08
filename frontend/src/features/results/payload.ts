@@ -248,7 +248,70 @@ export function statistics(p: Record<string, unknown>): Statistics {
   };
 }
 
+// ---- academic writing (Ch.12.10) ---------------------------------------------------------------------------------
+
+export interface CitationLink { marker: string; sourceId?: string; documentId?: string; label: string }
+export interface Writing {
+  text: string; disclosure?: string; changes: string[]; citations: CitationLink[]; needsSource: string[];
+  references: string[]; preservation: string[];
+}
+
+export function writing(p: Record<string, unknown>): Writing {
+  return {
+    text: str(p.text) ?? "", disclosure: str(p.disclosure) || undefined, changes: strings(p, "change_rationale"),
+    citations: arr(p.citation_map, (x) => {
+      const o = obj(x);
+      const marker = str(o?.marker);
+      return o && marker ? { marker, sourceId: str(o.source_id), documentId: str(o.document_id),
+                             label: str(o.label) ?? "" } : null;
+    }),
+    needsSource: strings(p, "needs_source"), references: strings(p, "references"),
+    preservation: strings(p, "preservation_notes"),
+  };
+}
+
+// ---- critical review (Ch.12.11) ---------------------------------------------------------------------------------
+
+export interface ReviewIssue {
+  severity: string; category: string; page?: number; section?: string; quote: string; explanation: string;
+  suggestion: string; flags: string[]; evidence: EvidenceRef[];
+}
+export interface CitationCheckRow { reference: string; doi?: string; status: string; checkedBy: string; note?: string }
+export interface Review {
+  strengths: string[]; issues: ReviewIssue[]; unsupported: { quote: string; page?: number; reason: string }[];
+  citations: CitationCheckRow[];
+}
+
+const num = (v: unknown) => (typeof v === "number" ? v : undefined);
+
+export function review(p: Record<string, unknown>): Review {
+  return {
+    strengths: strings(p, "strengths"),
+    issues: arr(p.issues, (x) => {
+      const o = obj(x);
+      const loc = obj(o?.location);
+      const quote = str(loc?.quote);
+      return o && quote ? {
+        severity: str(o.severity) ?? "MINOR", category: str(o.category) ?? "OTHER", page: num(loc?.page),
+        section: str(loc?.section), quote, explanation: str(o.explanation) ?? "", suggestion: str(o.suggestion) ?? "",
+        flags: strings(o, "flags"), evidence: evidenceRefs(o.evidence),
+      } : null;
+    }),
+    unsupported: arr(p.unsupported_claims, (x) => {
+      const o = obj(x);
+      const quote = str(o?.quote);
+      return o && quote ? { quote, page: num(o.page), reason: str(o.reason) ?? "" } : null;
+    }),
+    citations: arr(p.citation_checks, (x) => {
+      const o = obj(x);
+      const reference = str(o?.reference);
+      return o && reference ? { reference, doi: str(o.doi), status: str(o.status) ?? "UNVERIFIED",
+                                checkedBy: str(o.checked_by) ?? "NOT_CHECKED", note: str(o.note) } : null;
+    }),
+  };
+}
+
 /** Output formats this viewer has a dedicated view for; anything else falls back to the stored Markdown. */
 export const KNOWN_SCHEMAS = new Set(["literature-review/1", "research-gap/1", "research-discovery/1",
                                       "question-hypothesis/1", "methodology/1", "dataset-discovery/1",
-                                      "statistical-analysis/1"]);
+                                      "statistical-analysis/1", "academic-writing/1", "critical-reviewer/1"]);

@@ -126,6 +126,12 @@ class AttemptCore:
         return await self.client.document_chunks(self.spec, self.claim.grant, document_id, page_from, page_to,
                                                  chunk_types)
 
+    async def document_passages(self, spec: ExecutionSpec, document_id: str) -> list[Passage]:
+        """A document read whole (``BaseAgent.full_document``): its chunks in reading order, as many as one read
+        returns (the Core caps a read at 200 chunks)."""
+        _, chunks = await self.client.document_chunks(spec, self.claim.grant, document_id, None, None, None)
+        return chunks
+
     async def read_data_file(self, data_file_id: str):
         """Backs statistical_compute and data_visualization for this attempt."""
         return await self.client.data_file(self.spec, self.claim.grant, data_file_id)

@@ -100,6 +100,21 @@ export function useSources(projectId: string, filters: { inclusion?: string; ver
   });
 }
 
+/** Sources an agent may cite (not excluded, not merged into another), for the Academic Writing form (Ch.12.10). */
+export function useCitableSources(projectId: string, enabled: boolean) {
+  const q = useQuery({
+    queryKey: keys.sources(projectId, { citable: "1" }),
+    queryFn: () => call(api.GET("/api/v1/projects/{projectId}/sources", {
+      params: { path: { projectId }, query: { limit: 100 } },
+    })),
+    enabled,
+    staleTime: 30_000,
+  });
+  return (q.data?.items ?? []).filter((s) => s.inclusion !== "EXCLUDED" && s.mergeStatus !== "MERGED")
+    .map((s) => ({ sourceId: s.sourceId!, label: [s.authors?.[0], s.year ? `(${s.year})` : null, s.title]
+      .filter(Boolean).join(" ") }));
+}
+
 export function useSource(projectId: string, sourceId: string | undefined) {
   return useQuery({
     queryKey: ["project", projectId, "source", sourceId ?? ""],

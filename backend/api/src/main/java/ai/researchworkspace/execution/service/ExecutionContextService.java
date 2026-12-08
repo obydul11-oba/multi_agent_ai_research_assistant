@@ -9,6 +9,7 @@ import ai.researchworkspace.execution.domain.ExecutionErrorCodes;
 import ai.researchworkspace.execution.domain.ReusableOutput;
 import ai.researchworkspace.execution.repository.ExecutionRepository;
 import ai.researchworkspace.execution.service.GrantTokens.Grant;
+import ai.researchworkspace.knowledge.domain.CitableSource;
 import ai.researchworkspace.knowledge.domain.ContextFinding;
 import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.service.KnowledgeQueries;
@@ -24,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Project knowledge for a running execution (blueprint Ch.8.2 "Context assembly", Ch.15.2): the project header, notes
  * visible to agents, APPROVED findings, outputs approved for reuse, the conversation (rolling summary and recent
- * messages) and the selected documents retrieval cannot read. The project and conversation come from the grant and the
+ * messages), the selected documents retrieval cannot read, and the sources agents may cite (U20, D92). The project and conversation come from the grant and the
  * execution row, never from the worker. Rejected, proposed and superseded findings and hidden notes are never offered.
  * The Core bounds each list; the runtime fits them to the token budgets.
  */
@@ -35,10 +36,11 @@ public class ExecutionContextService {
     public static final int OUTPUTS = 10;
     public static final int RECENT_MESSAGES = 6;
     public static final int PENDING_MESSAGES = 50;
+    public static final int SOURCES = 200;
 
     public record Context(ProjectHeader project, List<Note> notes, List<ContextFinding> findings,
                           List<ReusableOutput> outputs, ConversationContext conversation,
-                          List<DocumentAvailability> unavailableDocuments) {}
+                          List<DocumentAvailability> unavailableDocuments, List<CitableSource> sources) {}
 
     private final GrantTokens grants;
     private final ExecutionRepository executions;
@@ -68,7 +70,8 @@ public class ExecutionContextService {
         return new Context(header, notes.visibleToAgents(p, NOTES), knowledge.approvedFindingsForContext(p, FINDINGS),
                 executions.approvedOutputs(p, OUTPUTS),
                 conversations.contextForExecution(e.conversationId(), RECENT_MESSAGES, PENDING_MESSAGES),
-                scope == null ? List.of() : knowledge.unavailableDocuments(p, scope));
+                scope == null ? List.of() : knowledge.unavailableDocuments(p, scope),
+                knowledge.citableSources(p, SOURCES));
     }
 
     /**

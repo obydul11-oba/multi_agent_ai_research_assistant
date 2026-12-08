@@ -129,6 +129,14 @@ score a dataset run's fields:
 `(cd backend/agent-runtime && uv run python -m agent_runtime.evals.dataset_fields gold.json output.json)`
 (format: `evals/agents/dataset-discovery/gold-sample.json`).
 
+Write and review: with all four processes running and the catalog activated,
+`(cd backend/agent-runtime && uv run python ../../scripts/smoke-writing-agents.py)` fills the project's sources with
+Research Discovery, revises a draft with Academic Writing (cites only project sources by key, marks what needs a
+source, adds the disclosure) and reviews a draft and an uploaded paper with Critical Reviewer (issues located in the
+text, no verdict, citations checked). Score runs with
+`python -m agent_runtime.evals.writing_citations` and `python -m agent_runtime.evals.review_detection` (formats in
+`evals/agents/academic-writing/` and `evals/agents/critical-reviewer/`).
+
 Open the web app: with the API running, `scripts/run-web.sh` serves it at http://localhost:3000 (sign in, projects,
 Ask, agents and their workspaces, documents, runs and results, knowledge, conversations, settings; it proxies `/api/*` to the API). Browser
 uploads go straight to storage, which accepts the origins in `S3_CORS_ORIGINS`. Tests: `(cd frontend && npm test)`

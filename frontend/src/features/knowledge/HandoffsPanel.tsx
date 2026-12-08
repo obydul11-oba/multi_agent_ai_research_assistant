@@ -15,7 +15,7 @@ import { humanize, SchemaForm } from "@/lib/schema-form/SchemaForm";
 import { useAgent, useAgentName, useAgents } from "@/features/agents/api";
 import { useCreateConversation, workspaceHref } from "@/features/conversations/api";
 import { USABLE, useDocuments } from "@/features/documents/api";
-import { useAcceptHandoff, useDeclineHandoff, useHandoffs } from "./api";
+import { useAcceptHandoff, useCitableSources, useDeclineHandoff, useHandoffs } from "./api";
 
 const STATUS_TEXT: Record<string, string> = {
   PROPOSED: "Waiting for you", ACCEPTED: "Accepted", DECLINED: "Declined", EXPIRED: "Expired",
@@ -138,6 +138,7 @@ function InputForm({ projectId, handoff: h, agentId, agentName, schema, onCancel
   const [key] = useState(() => crypto.randomUUID());
   const docs = useDocuments(projectId);
   const dataFiles = useReadyDataFiles(projectId, fields.some((f) => f.kind === "dataFile"));
+  const sources = useCitableSources(projectId, fields.some((f) => f.kind === "sources"));
   const create = useCreateConversation(projectId);
   const accept = useAcceptHandoff(projectId);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -161,7 +162,7 @@ function InputForm({ projectId, handoff: h, agentId, agentName, schema, onCancel
       });
     }}>
       <p className="text-xs text-slate-600">The agent proposed this input. Check it before starting {agentName}.</p>
-      <SchemaForm fields={fields} values={values} onChange={setValues} errors={errors} dataFiles={dataFiles}
+      <SchemaForm fields={fields} values={values} onChange={setValues} errors={errors} dataFiles={dataFiles} sources={sources}
                   documents={(docs.data ?? []).filter((d) => USABLE.has(d.status ?? ""))
                     .map((d) => ({ documentId: d.documentId!, filename: d.filename ?? "", status: d.status ?? "" }))} />
       {error && <Alert tone="error" title="The follow-up was not started">{why(error)}</Alert>}

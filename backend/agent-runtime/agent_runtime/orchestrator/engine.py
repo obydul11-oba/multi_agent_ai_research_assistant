@@ -26,6 +26,11 @@ U14: an agent may adjust the project context (``adjust_context``) and narrow its
 (``tool_limits``). With an ``EvidenceChecker``, the ``check`` node first searches for counter-evidence to parts of the
 output (``counter_searches``: one search per item, at most three new passages each, judged by the same judge), lets
 the agent apply the verdicts (``apply_counter``), then runs the evidence check and a last pass (``after_check``).
+
+U20: an agent may name a document to read whole (``full_document``: its chunks in reading order become the passages,
+up to ``FULL_DOCUMENT_TOKENS``), fix JSON facts at retrieval (``run_facts``, passed to the prompt and to
+``verify_run``, the last step of ``validate``), and hand references to the ``SourceVerifier`` in ``check``
+(``platform_citations`` / ``apply_source_checks``).
 """
 import asyncio
 from datetime import UTC, datetime
@@ -41,7 +46,7 @@ from pydantic import ValidationError
 
 from agent_runtime.agents.base import BaseAgent
 from agent_runtime.errors import AgentError, ErrorClass
-from agent_runtime.knowledge.context import assemble
+from agent_runtime.knowledge.context import assemble, fit_in_order
 from agent_runtime.knowledge.summary import summarise
 from agent_runtime.knowledge.verification import EvidenceChecker
 from agent_runtime.llm.gateway import LLMGateway
@@ -54,6 +59,8 @@ from agent_runtime.tools.registry import ToolGateway, ToolRegistry
 EXTRACT_BATCH = 4
 #: Passages judged per item when searching for counter-evidence.
 COUNTER_PER_ITEM = 3
+#: Token budget of a document read whole (``full_document``); later chunks are left out with a limitation.
+FULL_DOCUMENT_TOKENS = 40_000
 
 ASK_USER = {"name": "ask_user", "description": "Ask the researcher one blocking question.",
             "parameters": {"type": "object", "properties": {"question": {"type": "string"}},
@@ -68,6 +75,8 @@ class CoreApi(Protocol):
     lexical_only: bool
 
     async def search_knowledge(self, spec: ExecutionSpec, queries: list[str]) -> list[Passage]: ...
+    # Optional (U20): one document's chunks in reading order, as far as one read returns them.
+    # async def document_passages(self, spec, document_id: str) -> list[Passage]: ...
     # Optional (U13): runs a retrieval plan; returns passages and the ids of selected documents it cannot read.
     # async def search_plan(self, spec, requests: list[RetrievalRequest]) -> tuple[list[Passage], list[str]]: ...
     async def project_context(self, spec: ExecutionSpec) -> dict | None: ...
@@ -96,6 +105,7 @@ class State(TypedDict, total=False):
     records: dict[str, dict]
     missing: list[str]
     names: dict[str, str]
+    facts: dict
 
 
 class ExecutionEngine:
@@ -121,7 +131,12 @@ class ExecutionEngine:
             await self._guard(spec, 0)
             await self.core.emit(spec, "stage", {"name": "retrieving_context"})
             plan = agent.retrieval_plan(data)
-            if plan is not None:
+            whole = agent.full_document(data)
+            if whole is not None:
+                found = await self._whole_document(spec, whole)
+                if not found:
+                    raise AgentError(ErrorClass.INPUT, "NO_CONTEXT", "the document has no readable text")
+            elif plan is not None:
                 found, _ = await self._search_plan(spec, plan)
             else:
                 found = await self.core.search_knowledge(spec, agent.retrieval_queries(data))
@@ -131,10 +146,21 @@ class ExecutionEngine:
             summary, through = await self._summary(spec, context)
             lexical = getattr(self.core, "lexical_only", False)
             if agent.record_model is None:
-                ctx = assemble(context, found, summary, through, lexical)
+                if whole is not None:
+                    ctx = assemble(context, [], summary, through, lexical)
+                    kept, cut = fit_in_order(found, FULL_DOCUMENT_TOKENS)
+                    ctx.passages = kept
+                    ctx.manifest["chunkIds"] = [p.chunk_id for p in kept]
+                    if cut:
+                        last = kept[-1].page_end or kept[-1].page_start if kept else 0
+                        extra = extra + [f"The document is longer than one review can read; only its text up to "
+                                         f"page {last} was reviewed ({cut} later passage(s) left out)."]
+                else:
+                    ctx = assemble(context, found, summary, through, lexical)
+                facts = agent.run_facts(context, ctx.passages, data)
                 return {"passages": [p.model_dump() for p in ctx.passages], "manifest": ctx.manifest,
-                        "limitations": ctx.limitations + extra,
-                        "messages": agent.build_messages(data, ctx.passages, ctx.block())}
+                        "limitations": ctx.limitations + extra, "facts": facts,
+                        "messages": agent.build_messages(data, ctx.passages, ctx.block(), facts)}
             # Per document: the project knowledge goes to the synthesis call only; passages stay grouped.
             ctx = assemble(context, [], summary, through, lexical)
             by_doc: dict[str, list[dict]] = {}
@@ -252,7 +278,9 @@ class ExecutionEngine:
             passages = [Passage.model_validate(p) for p in state["passages"]]
             checked, notes = agent.verify(parsed, passages)
             checked, tool_notes = agent.verify_tools(checked, state.get("tool_records", []), data)
-            notes = list(state.get("notes", [])) + notes + tool_notes
+            checked, run_notes = agent.verify_run(checked, data, passages, state.get("tool_records", []),
+                                                  state.get("facts", {}))
+            notes = list(state.get("notes", [])) + notes + tool_notes + run_notes
             if agent.record_model is not None:
                 docs = agent.documents(data)
                 recs = [agent.record_model.model_validate(state["records"][d]) for d in docs
@@ -282,6 +310,19 @@ class ExecutionEngine:
                 notes += more + last
             if self.sources is not None and output.get("candidates"):
                 out["source_checks"] = await self.sources.check(output["candidates"])
+            if self.sources is not None:
+                parsed = agent.output_model.model_validate(output)
+                refs = agent.platform_citations(parsed, data)
+                if refs:
+                    try:
+                        checks = await self.sources.check(refs)
+                    except Exception:  # verification never fails a run
+                        log.warning("citation check failed for %s", spec.execution_id, exc_info=True)
+                        checks = []
+                        notes.append("platform citation check unavailable; references left unverified")
+                    parsed, more = agent.apply_source_checks(parsed, refs, checks)
+                    output = parsed.model_dump(mode="json")
+                    notes += more
             return {**out, "output": output, "notes": notes}
 
         g = StateGraph(State)
@@ -314,6 +355,16 @@ class ExecutionEngine:
             return await run(spec, plan)
         queries = list(dict.fromkeys(q for r in plan for q in r.queries))[:5]
         return await self.core.search_knowledge(spec, queries), []
+
+    async def _whole_document(self, spec: ExecutionSpec, document_id: str) -> list[Passage]:
+        """The document's chunks in reading order, or a search within it when the Core client cannot read whole
+        documents."""
+        read = getattr(self.core, "document_passages", None)
+        if read is not None:
+            return await read(spec, document_id)
+        found, _ = await self._search_plan(spec, [RetrievalRequest(queries=["introduction methods results discussion"],
+                                                                  document_ids=[document_id], limit=50)])
+        return sorted(found, key=lambda p: p.page_start)
 
     async def _counter(self, agent: BaseAgent, spec: ExecutionSpec, output, searches: list
                        ) -> tuple[Any, list[str]]:

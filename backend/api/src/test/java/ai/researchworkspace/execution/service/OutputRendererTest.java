@@ -100,4 +100,46 @@ class OutputRendererTest {
         assertThat(OutputRenderer.markdown(Map.of("summary", "s"))).doesNotContain("## Recommended test")
                 .doesNotContain("## Datasets");
     }
+
+    @Test
+    void writingIsRenderedWithDisclosureNeedsSourceCitationsAndReferences() {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("summary", "s");
+        payload.put("disclosure", "You are responsible for disclosure.");
+        payload.put("text", "Blast lowers yields [S1]. Most rice is grown in Asia [needs source].");
+        payload.put("change_rationale", List.of("Joined sentences."));
+        payload.put("needs_source", List.of("Most rice is grown in Asia [needs source]."));
+        payload.put("citation_map", List.of(Map.of("marker", "[S1]", "label", "Silva et al. (2021) Rice | blast")));
+        payload.put("references", List.of("[S1] Silva, A. (2021). Rice blast."));
+        payload.put("preservation_notes", List.of("Numbers in your draft that the revision does not contain: 38."));
+        String md = OutputRenderer.markdown(payload);
+        assertThat(md).contains("> You are responsible for disclosure.")
+                .contains("## Text\n\nBlast lowers yields [S1]. Most rice is grown in Asia [needs source].")
+                .contains("## Needs a source\n\n- Most rice is grown in Asia [needs source].")
+                .contains("| [S1] | Silva et al. (2021) Rice \\| blast |")
+                .contains("## References\n\n- [S1] Silva, A. (2021). Rice blast.")
+                .contains("## Meaning check");
+        assertThat(OutputRenderer.markdown(Map.of("summary", "s", "text", "x"))).doesNotContain("## Text");
+    }
+
+    @Test
+    void reviewIsRenderedWithLocatedIssuesUnsupportedClaimsAndCitationChecks() {
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("summary", "s");
+        payload.put("strengths", List.of("Clear aims."));
+        payload.put("issues", List.of(Map.of("severity", "MAJOR", "category", "EVIDENCE",
+                "location", Map.of("page", 3, "section", "Results", "quote", "Yields rose by 40%."),
+                "explanation", "No data.", "suggestion", "Add the table.", "flags", List.of("HARSH_WORDING"))));
+        payload.put("unsupported_claims", List.of(Map.of("quote", "Blast is everywhere.", "page", 2,
+                "reason", "No source.")));
+        payload.put("citation_checks", List.of(Map.of("reference", "Smith 2019", "doi", "10.1/x",
+                "status", "NOT_FOUND", "checked_by", "PLATFORM")));
+        String md = OutputRenderer.markdown(payload);
+        assertThat(md).contains("## Strengths\n\n- Clear aims.")
+                .contains("1. **MAJOR** (evidence) at p. 3, Results: No data.\n   > Yields rose by 40%.\n"
+                        + "   - Suggestion: Add the table.\n   - Platform checks: HARSH_WORDING")
+                .contains("- \"Blast is everywhere.\" (p. 2): No source.")
+                .contains("| Smith 2019 | 10.1/x | NOT_FOUND | PLATFORM |");
+        assertThat(OutputRenderer.markdown(Map.of("summary", "s"))).doesNotContain("## Issues");
+    }
 }

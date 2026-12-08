@@ -100,4 +100,23 @@ describe("values from an existing input", () => {
       .toEqual({ question: "q", data_file_id: "f1" });
     expect(buildInput(fields, { ...initialValues(fields), question: "q" }).input).toEqual({ question: "q" });
   });
+
+  it("offers a source picker for allowed_source_ids and leaves it out when nothing is chosen", () => {
+    const fields = fieldsOf({ type: "object", required: ["section_type"], properties: {
+      section_type: { type: "string", enum: ["ABSTRACT"] },
+      allowed_source_ids: { type: "array", items: { type: "string" }, maxItems: 200 } } });
+    const f = fields.find((x) => x.name === "allowed_source_ids");
+    expect(f).toMatchObject({ kind: "sources", required: false });
+    expect(buildInput(fields, { ...initialValues(fields), section_type: "ABSTRACT" }).input).toEqual({ section_type: "ABSTRACT" });
+    expect(buildInput(fields, { ...initialValues(fields), section_type: "ABSTRACT", allowed_source_ids: ["s1"] }).input)
+      .toEqual({ section_type: "ABSTRACT", allowed_source_ids: ["s1"] });
+    expect(valuesFromInput(fields, { allowed_source_ids: ["s2"] }).allowed_source_ids).toEqual(["s2"]);
+  });
+
+  it("labels a field by its name, not by the title of the type it refers to", () => {
+    const fields = fieldsOf({ type: "object", required: ["section_type"], properties: {
+      section_type: { $ref: "#/$defs/SectionType" } },
+      $defs: { SectionType: { title: "SectionType", type: "string", enum: ["ABSTRACT", "RESULTS"] } } });
+    expect(fields[0]).toMatchObject({ label: "Section type", kind: "enum", options: ["ABSTRACT", "RESULTS"] });
+  });
 });

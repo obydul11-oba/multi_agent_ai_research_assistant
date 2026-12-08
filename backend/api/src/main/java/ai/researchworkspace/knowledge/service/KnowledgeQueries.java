@@ -1,10 +1,12 @@
 package ai.researchworkspace.knowledge.service;
 
+import ai.researchworkspace.knowledge.domain.CitableSource;
 import ai.researchworkspace.knowledge.domain.ContextFinding;
 import ai.researchworkspace.knowledge.domain.DocumentAvailability;
 import ai.researchworkspace.knowledge.domain.Passage;
 import ai.researchworkspace.knowledge.repository.FindingRepository;
 import ai.researchworkspace.knowledge.repository.KnowledgeRepository;
+import ai.researchworkspace.knowledge.repository.SourceRepository;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -20,10 +22,22 @@ import org.springframework.stereotype.Service;
 public class KnowledgeQueries {
     private final KnowledgeRepository knowledge;
     private final FindingRepository findings;
+    private final SourceRepository sources;
 
-    public KnowledgeQueries(KnowledgeRepository knowledge, FindingRepository findings) {
+    public KnowledgeQueries(KnowledgeRepository knowledge, FindingRepository findings, SourceRepository sources) {
         this.knowledge = knowledge;
         this.findings = findings;
+        this.sources = sources;
+    }
+
+    /** Sources agents may cite (not excluded, not duplicates), INCLUDED first; at most {@code limit}. */
+    public List<CitableSource> citableSources(UUID projectId, int limit) {
+        return sources.citable(projectId, limit);
+    }
+
+    /** The ids among {@code ids} that are sources of the project. */
+    public Set<UUID> sourcesInProject(UUID projectId, Collection<UUID> ids) {
+        return sources.existing(projectId, ids);
     }
 
     /** Findings with review status APPROVED (prerequisite APPROVED_FINDINGS). */

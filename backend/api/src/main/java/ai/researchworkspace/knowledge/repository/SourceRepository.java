@@ -1,6 +1,7 @@
 package ai.researchworkspace.knowledge.repository;
 
 import ai.researchworkspace.common.domain.Cursor;
+import ai.researchworkspace.knowledge.domain.CitableSource;
 import ai.researchworkspace.knowledge.domain.Source;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -48,6 +49,38 @@ public class SourceRepository {
             spec = spec.param("at", after.at().atOffset(ZoneOffset.UTC)).param("id", after.id());
         }
         return spec.query(this::source).list();
+    }
+
+    /**
+     * Sources agents may cite: not EXCLUDED, not a duplicate; INCLUDED first, then newest. Each with the newest live
+     * document linked to it ({@code documents.source_id}), if any.
+     */
+    public List<CitableSource> citable(UUID projectId, int limit) {
+        return jdbc.sql("""
+                SELECT s.id, s.source_type, s.title, s.authors, s.publication_year, s.venue, s.doi, s.url,
+                       s.verification_status, s.inclusion,
+                       (SELECT d.id FROM documents d WHERE d.project_id = s.project_id AND d.source_id = s.id
+                          AND d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 1) AS document_id
+                FROM project_sources s
+                WHERE s.project_id = :p AND s.inclusion <> 'EXCLUDED' AND s.duplicate_of_id IS NULL
+                ORDER BY (s.inclusion = 'INCLUDED') DESC, s.created_at DESC, s.id DESC
+                LIMIT :n
+                """).param("p", projectId).param("n", limit)
+                .query((rs, i) -> new CitableSource(rs.getObject("id", UUID.class), rs.getString("source_type"),
+                        rs.getString("title"), FindingRepository.authors(json, rs.getString("authors")),
+                        (Integer) rs.getObject("publication_year"), rs.getString("venue"), rs.getString("doi"),
+                        rs.getString("url"), rs.getString("verification_status"), rs.getString("inclusion"),
+                        rs.getObject("document_id", UUID.class)))
+                .list();
+    }
+
+    /** The ids among {@code ids} that are sources of the project. */
+    public java.util.Set<UUID> existing(UUID projectId, java.util.Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return new java.util.HashSet<>(jdbc.sql("SELECT id FROM project_sources WHERE project_id = :p AND id IN (:ids)")
+                .param("p", projectId).param("ids", ids).query(UUID.class).list());
     }
 
     public Optional<Source> find(UUID projectId, UUID sourceId) {

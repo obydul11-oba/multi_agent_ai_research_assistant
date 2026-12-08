@@ -1,0 +1,9 @@
+{
+  "about": "Citation gold for one writing task (Ch.12.10 evaluation: unsupported-claim rate, citation accuracy). Each statement of the expected text lists the citable keys that support it; an empty list means no project source supports it, so the output must mark it [needs source] or leave it out. Keys are the run's [S1]/[D1] keys (they follow the project's source order). Score: python -m agent_runtime.evals.writing_citations gold.json output.json.",
+  "statements": [
+    {"text": "Rice blast reduces yields in irrigated systems.", "keys": ["S1"]},
+    {"text": "Alternate wetting and drying lowered blast incidence by 38%.", "keys": ["S1"]},
+    {"text": "Fungicide timing changes how well blast is controlled.", "keys": ["S2"]},
+    {"text": "Most of the world's rice is grown and eaten in Asia.", "keys": []}
+  ]
+}

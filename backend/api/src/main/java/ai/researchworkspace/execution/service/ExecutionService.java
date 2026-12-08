@@ -181,6 +181,7 @@ public class ExecutionService {
         }
         checkDocuments(projectId, input);
         checkDataFile(projectId, input);
+        checkSources(projectId, input);
         var facts = new Prerequisites.ProjectFacts(documents.usableCount(projectId),
                 knowledge.approvedFindings(projectId), projects.hasResearchTopic(projectId),
                 dataFiles.readyCount(projectId));
@@ -231,6 +232,26 @@ public class ExecutionService {
         if (!file.ready()) {
             throw ApiException.conflict(DataFileErrorCodes.DATA_FILE_NOT_READY,
                     "The data file is " + file.status().toLowerCase(java.util.Locale.ROOT) + ", not ready");
+        }
+    }
+
+    /** {@code allowed_source_ids} (Academic Writing, Ch.12.10) must name sources of this project. */
+    private void checkSources(UUID projectId, Map<String, Object> input) {
+        if (!(input.get("allowed_source_ids") instanceof List<?> list) || list.isEmpty()) {
+            return;
+        }
+        Set<UUID> ids = new LinkedHashSet<>();
+        for (Object o : list) {
+            try {
+                ids.add(UUID.fromString(String.valueOf(o)));
+            } catch (IllegalArgumentException e) {
+                throw ApiException.badRequest("source id is not a UUID: " + o);
+            }
+        }
+        Set<UUID> known = knowledge.sourcesInProject(projectId, ids);
+        List<UUID> unknown = ids.stream().filter(i -> !known.contains(i)).toList();
+        if (!unknown.isEmpty()) {
+            throw ApiException.badRequest("sources not found in this project: " + unknown);
         }
     }
 

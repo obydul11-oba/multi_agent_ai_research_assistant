@@ -1,6 +1,7 @@
 "use client";
 
 import { useReadyDataFiles } from "@/features/data/api";
+import { useCitableSources } from "@/features/knowledge/api";
 import { useMemo, useRef, useState } from "react";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
@@ -46,6 +47,7 @@ export function Composer({ projectId, conversationId, agent, documents, busyRun,
   const post = usePostMessage(conversationId);
   const start = useStartExecution(projectId);
   const dataFiles = useReadyDataFiles(projectId, fields.some((f) => f.kind === "dataFile"));
+  const sources = useCitableSources(projectId, fields.some((f) => f.kind === "sources"));
   // One key per submitted form: retrying after a network failure cannot start a second run (Ch.20.7).
   const attempt = useRef<{ key: string; posted: boolean } | null>(null);
 
@@ -86,7 +88,7 @@ export function Composer({ projectId, conversationId, agent, documents, busyRun,
 
   const form = (list: typeof fields) => (
     <SchemaForm fields={list} values={values} onChange={setValues} errors={errors} documents={documents}
-                dataFiles={dataFiles}
+                dataFiles={dataFiles} sources={sources}
                 disabled={busy} />
   );
   return (

@@ -4,15 +4,15 @@
  * typed into the agent input, with the checks that can be made in the browser. The Core validates again on start.
  *
  * Supported: strings (single or multi-line), integers and numbers, booleans, enums, string lists (one per line),
- * document pickers (`document_ids`, `document_id`), nested objects, lists of objects, and a JSON box for anything
+ * document pickers (`document_ids`, `document_id`), a source picker (`allowed_source_ids`), nested objects, lists of objects, and a JSON box for anything
  * else (free-form objects).
  */
 
 export type JsonSchema = Record<string, unknown>;
 
 export type FieldKind =
-  | "text" | "number" | "boolean" | "enum" | "list" | "documents" | "document" | "dataFile" | "object" | "objectList"
-  | "json";
+  | "text" | "number" | "boolean" | "enum" | "list" | "documents" | "document" | "dataFile" | "sources" | "object"
+  | "objectList" | "json";
 
 export interface Field {
   name: string;
@@ -45,6 +45,8 @@ const DOCUMENT_LISTS = new Set(["document_ids"]);
 const DOCUMENT_ONE = new Set(["document_id"]);
 /** A field given as a data file id (FR-18): the composer shows a picker of the project's ready CSV files. */
 const DATA_FILE = new Set(["data_file_id"]);
+/** Fields given as project source ids (Ch.12.10 "allowed sources"): a picker of the project's citable sources. */
+const SOURCE_LISTS = new Set(["allowed_source_ids"]);
 
 /** A string longer than this gets a text area. */
 const MULTILINE_FROM = 500;
@@ -66,7 +68,8 @@ function field(name: string, raw: JsonSchema, required: boolean, root: JsonSchem
   const s = unwrap(raw, root);
   const base: Field = {
     name,
-    label: label(name, raw.title ?? s.title),
+    // The property's own title only: a referenced definition's title names its type (e.g. "SectionType"), not the field.
+    label: label(name, raw.title),
     kind: "json",
     required,
     description: str(raw.description ?? s.description),
@@ -91,6 +94,7 @@ function field(name: string, raw: JsonSchema, required: boolean, root: JsonSchem
     const items = unwrap((s.items ?? {}) as JsonSchema, root);
     const bounds = { minItems: num(s.minItems), maxItems: num(s.maxItems) };
     if (DOCUMENT_LISTS.has(name)) return { ...base, ...bounds, kind: "documents" };
+    if (SOURCE_LISTS.has(name)) return { ...base, ...bounds, kind: "sources" };
     if (items.type === "string" && !Array.isArray(items.enum)) return { ...base, ...bounds, kind: "list" };
     if (items.type === "object" && items.properties) {
       return { ...base, ...bounds, kind: "objectList", fields: objectFields(items, root) };
@@ -168,6 +172,7 @@ function initial(f: Field): FormValue {
     case "list":
       return Array.isArray(f.default) ? f.default.map(String).join("\n") : "";
     case "documents":
+    case "sources":
       return [];
     case "object":
       return initialValues(f.fields ?? []);
@@ -248,6 +253,10 @@ function convert(f: Field, value: FormValue | undefined, path: string, errors: F
       const ids = Array.isArray(value) ? (value as string[]) : [];
       return counted(f, ids, path, errors, "document");
     }
+    case "sources": {
+      const ids = Array.isArray(value) ? (value as string[]) : [];
+      return ids.length === 0 && !f.required ? undefined : counted(f, ids, path, errors, "source");
+    }
     case "object": {
       const nested = collect(f.fields ?? [], (value ?? {}) as FormValues, `${path}.`, errors);
       return Object.keys(nested).length === 0 && !f.required ? undefined : nested;
@@ -308,7 +317,8 @@ function toValue(f: Field, v: unknown): FormValue | undefined {
     case "boolean": return typeof v === "boolean" ? v : undefined;
     case "number": return typeof v === "number" ? String(v) : undefined;
     case "list": return Array.isArray(v) ? v.map(String).join("\n") : undefined;
-    case "documents": return Array.isArray(v) ? v.map(String) : undefined;
+    case "documents":
+    case "sources": return Array.isArray(v) ? v.map(String) : undefined;
     case "object": return v && typeof v === "object" ? valuesFromInput(f.fields ?? [], v as Record<string, unknown>) : undefined;
     case "objectList": return Array.isArray(v)
       ? v.map((row) => valuesFromInput(f.fields ?? [], (row ?? {}) as Record<string, unknown>)) : undefined;

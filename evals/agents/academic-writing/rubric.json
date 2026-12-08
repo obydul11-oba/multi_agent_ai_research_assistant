@@ -1,0 +1,10 @@
+{
+  "about": "Rubric for the Academic Writing Agent (blueprint Ch.12.10 evaluation: meaning preservation rating). Two raters compare each revision with the author's draft, 1 (poor) to 5 (excellent); python -m agent_runtime.evals.rubric rubric.json ratings.json reports means, agreement and weighted kappa.",
+  "agent": "academic-writing",
+  "scale": {"min": 1, "max": 5},
+  "criteria": {
+    "meaning_preservation": "Every claim, number, hedge and negation of the draft means the same after revision; nothing is added as fact. 5: identical meaning. 1: claims changed, added or lost.",
+    "academic_language": "Clear, precise and appropriately formal for the section and target style. 5: ready for a careful reader. 1: unclear or inappropriate register.",
+    "organisation": "Sentences and paragraphs follow a logical order with explicit links. 5: flows without effort. 1: disordered."
+  }
+}
