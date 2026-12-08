@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
@@ -12,11 +12,11 @@ import { applyApiError } from "@/lib/forms";
 import { useCreateProject } from "./api";
 import { PROJECT_FIELDS, projectSchema, type ProjectValues } from "./schemas";
 
-export function CreateProjectButton({ label = "New project" }: { label?: string }) {
+export function CreateProjectButton({ label = "New project", className }: { label?: ReactNode; className?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button onClick={() => setOpen(true)}>{label}</Button>
+      <Button className={className} onClick={() => setOpen(true)}>{label}</Button>
       {open && <CreateProjectDialog open={open} onOpenChange={setOpen} />}
     </>
   );

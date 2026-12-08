@@ -2,16 +2,17 @@
 
 import Link from "next/link";
 import { Alert } from "@/components/ui/Alert";
-import { EmptyState, Loading, PageHeader } from "@/components/ui/Status";
+import { EmptyState, Loading } from "@/components/ui/Status";
 import { useAgents } from "@/features/agents/api";
+import { AgentIcon } from "@/features/agents/agentVisuals";
 import { useMe } from "@/features/auth/api";
 import { describe } from "@/lib/api-client/client";
 import { useProjects } from "./api";
-import { CreateProjectButton } from "./CreateProjectDialog";
+import { DashboardHero } from "./DashboardHero";
 import { ProjectCard } from "./ProjectCard";
 import { RequestBox } from "./RequestBox";
 
-/** Screen 2 (Ch.21.2): request box, projects and available agents, with a first-use state. */
+/** Screen 2 (Ch.21.2): banner, request box, projects and available agents, with a first-use state. */
 export function Dashboard() {
   const me = useMe();
   const projects = useProjects("ACTIVE");
@@ -19,9 +20,9 @@ export function Dashboard() {
   const items = projects.data?.pages.flatMap((p) => p.items ?? []) ?? [];
 
   return (
-    <main id="main" className="mx-auto max-w-5xl px-6 py-8">
-      <PageHeader title={`Welcome, ${me.data?.displayName ?? ""}`}
-                  description="Pick up a project, or start a new one." actions={<CreateProjectButton />} />
+    <main id="main" className="mx-auto max-w-6xl px-6 py-8">
+      <DashboardHero name={me.data?.displayName ?? ""}
+                     agents={(agents.data?.items ?? []).map((a) => ({ agentId: a.agentId ?? "", name: a.name ?? "" }))} />
       {projects.isSuccess && <RequestBox projects={items} />}
       <section aria-labelledby="projects-heading">
         <div className="mb-3 flex items-baseline justify-between">
@@ -45,7 +46,7 @@ export function Dashboard() {
         </ul>
       </section>
       <section aria-labelledby="agents-heading" className="mt-10">
-        <h2 id="agents-heading" className="mb-3 text-lg font-semibold">Available agents</h2>
+        <h2 id="agents-heading" className="mb-3 scroll-mt-6 text-lg font-semibold">Available agents</h2>
         {agents.isPending && <Loading />}
         {agents.isError && <Alert tone="error" title="Agents could not be loaded">{describe(agents.error)}</Alert>}
         {agents.isSuccess && (agents.data.items ?? []).length === 0 && (
@@ -53,10 +54,13 @@ export function Dashboard() {
         )}
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {(agents.data?.items ?? []).map((a) => (
-            <li key={a.agentId} className="rounded-lg border border-slate-200 bg-white p-4">
-              <h3 className="font-medium text-slate-900">{a.name}</h3>
-              <p className="mt-1 text-sm text-slate-600">{a.description}</p>
-              <p className="mt-2 text-xs text-slate-500">Version {a.version}</p>
+            <li key={a.agentId} className="flex gap-3 rounded-lg border border-slate-200 bg-white p-4">
+              <AgentIcon agentId={a.agentId ?? ""} />
+              <div className="min-w-0">
+                <h3 className="font-medium text-slate-900">{a.name}</h3>
+                <p className="mt-1 text-sm text-slate-600">{a.description}</p>
+                <p className="mt-2 text-xs text-slate-500">Version {a.version}</p>
+              </div>
             </li>
           ))}
         </ul>
