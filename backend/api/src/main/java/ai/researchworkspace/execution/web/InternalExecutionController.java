@@ -7,6 +7,7 @@ import ai.researchworkspace.execution.service.WorkerService;
 import ai.researchworkspace.conversation.domain.ConversationContext;
 import ai.researchworkspace.conversation.domain.Message;
 import ai.researchworkspace.execution.service.ExecutionContextService;
+import ai.researchworkspace.execution.service.WorkerService.DocumentRead;
 import ai.researchworkspace.execution.service.WorkerService.EvidenceCheck;
 import ai.researchworkspace.execution.service.WorkerService.SourceCheck;
 import ai.researchworkspace.execution.service.WorkerService.SearchResult;
@@ -36,6 +37,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -190,6 +192,20 @@ class InternalExecutionController {
         return new SearchResponse(r.passages().stream().map(PassageView::of).toList(),
                 r.omittedDocuments().stream().map(OmittedDocument::of).toList());
     }
+
+    /** One selected document's chunks in reading order; backs pdf_reader and pdf_table_extractor (D56). */
+    @GetMapping("/documents/{documentId}/chunks")
+    DocumentChunksResponse documentChunks(@PathVariable UUID executionId, @PathVariable UUID documentId,
+                                          @RequestHeader(name = GRANT_HEADER, required = false) String grant,
+                                          @RequestParam(required = false) Integer pageFrom,
+                                          @RequestParam(required = false) Integer pageTo,
+                                          @RequestParam(required = false) List<String> types) {
+        DocumentRead r = worker.readDocument(grant, executionId, documentId, pageFrom, pageTo, types);
+        return new DocumentChunksResponse(r.documentId(), r.title(),
+                r.chunks().stream().map(PassageView::of).toList());
+    }
+
+    record DocumentChunksResponse(UUID documentId, String title, List<PassageView> chunks) {}
 
     @GetMapping("/context")
     ContextResponse context(@PathVariable UUID executionId,

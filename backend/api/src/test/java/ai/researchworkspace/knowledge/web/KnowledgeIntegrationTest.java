@@ -124,6 +124,68 @@ class KnowledgeIntegrationTest {
                 """).param("e", run).query(String.class).single()).isEqualTo("5");
     }
 
+    // ---- document tools (U13) ----------------------------------------------------------------------------------
+
+    @Test
+    void theRuntimeReadsASelectedDocumentsChunksAndTablesWithinItsGrant() throws Exception {
+        UUID table = TestAgents.chunk(jdbc, projectId, doc, 5, "Table 2: accuracy by season | dry | 91.0 |", "TABLE");
+        UUID later = TestAgents.chunk(jdbc, projectId, doc, 14, "A passage far beyond the range.");
+        UUID other = TestAgents.document(jdbc, projectId, owner.id(), "READY");
+        TestAgents.chunk(jdbc, projectId, other, 1, "Another paper that was not selected.");
+        UUID run = startAndQueue();
+        String g = grant(claim(run));
+        String base = "/internal/v1/executions/" + run + "/documents/";
+
+        internal(get(base + doc + "/chunks?pageFrom=1&pageTo=10").header(GRANT, g))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("paper.pdf"))
+                .andExpect(jsonPath("$.chunks.length()").value(2))
+                .andExpect(jsonPath("$.chunks[0].chunk_id").value(chunk.toString()))
+                .andExpect(jsonPath("$.chunks[0].page_start").value(3))
+                .andExpect(jsonPath("$.chunks[1].chunk_id").value(table.toString()))
+                .andExpect(jsonPath("$.chunks[1].chunk_type").value("TABLE"));
+        internal(get(base + doc + "/chunks?types=TABLE").header(GRANT, g))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.chunks.length()").value(1))
+                .andExpect(jsonPath("$.chunks[0].chunk_id").value(table.toString()));
+        internal(get(base + doc + "/chunks").header(GRANT, g))
+                .andExpect(jsonPath("$.chunks.length()").value(3))
+                .andExpect(jsonPath("$.chunks[2].chunk_id").value(later.toString()));
+        // At most 10 pages, ascending; known chunk types only.
+        internal(get(base + doc + "/chunks?pageFrom=1&pageTo=11").header(GRANT, g)).andExpect(status().isBadRequest());
+        internal(get(base + doc + "/chunks?pageFrom=5&pageTo=2").header(GRANT, g)).andExpect(status().isBadRequest());
+        internal(get(base + doc + "/chunks?types=SECRET").header(GRANT, g)).andExpect(status().isBadRequest());
+        // Only the execution's selected documents, only with a grant, only while the document is readable.
+        internal(get(base + other + "/chunks").header(GRANT, g)).andExpect(status().isForbidden());
+        internal(get(base + doc + "/chunks")).andExpect(status().isForbidden());
+        jdbc.sql("UPDATE documents SET status = 'PROCESSING' WHERE id = :d").param("d", doc).update();
+        internal(get(base + doc + "/chunks").header(GRANT, g)).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("DOCUMENT_NOT_READABLE"));
+    }
+
+    @Test
+    void aReviewOutputIsRenderedWithItsMatrixAndPaperTitles() throws Exception {
+        UUID run = startAndQueue();
+        String g = grant(claim(run));
+        Map<String, Object> output = Map.of("summary", "One paper reviewed.", "claims", List.of(),
+                "limitations", List.of("1 of 2 matrix cells are 'not reported'."),
+                "matrix", List.of(Map.of("document_id", doc.toString(), "cells", List.of(
+                        Map.of("dimension", "dataset", "value", "field | images", "chunk_ids", List.of(chunk.toString())),
+                        Map.of("dimension", "results", "value", "not reported")))),
+                "paper_summaries", List.of(Map.of("document_id", doc.toString(), "summary", "Detects blast.")),
+                "common_findings", List.of("Both use field images."),
+                "disagreements", List.of(Map.of("topic", "Accuracy", "positions", List.of("A: high", "B: low"))));
+        internal(post("/internal/v1/executions/" + run + "/attempts/1/result").header(GRANT, g)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsString(Map.of("status", "COMPLETED", "output", output))))
+                .andExpect(status().isOk());
+        String md = jdbc.sql("SELECT rendered_markdown FROM execution_outputs WHERE execution_id = :e")
+                .param("e", run).query(String.class).single();
+        assertThat(md).contains("## Papers\n\n- **paper.pdf**: Detects blast.")
+                .contains("| Document | dataset | results |\n|---|---|---|\n| paper.pdf | field \\| images | not reported |")
+                .contains("## Common findings\n\n- Both use field images.")
+                .contains("- **Accuracy**\n  - A: high\n  - B: low");
+    }
+
     // ---- review -------------------------------------------------------------------------------------------------
 
     @Test

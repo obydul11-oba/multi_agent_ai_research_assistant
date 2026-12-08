@@ -19,6 +19,8 @@ public final class ExecutionErrorCodes {
     public static final String NOT_CLAIMABLE = "NOT_CLAIMABLE";
     public static final String ATTEMPT_SUPERSEDED = "ATTEMPT_SUPERSEDED";
     public static final String GRANT_INVALID = "GRANT_INVALID";
+    /** A document tool asked for a document that is still processing, failed, deleted or unknown (Ch.23.8). */
+    public static final String DOCUMENT_NOT_READABLE = "DOCUMENT_NOT_READABLE";
     // Failure codes stored on executions
     public static final String DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED";
     public static final String QUEUE_EXPIRED = "QUEUE_EXPIRED";

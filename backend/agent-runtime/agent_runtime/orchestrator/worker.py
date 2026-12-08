@@ -30,17 +30,19 @@ from agent_runtime.core.client import Claim, CoreClient, CoreUnavailable, Supers
 from agent_runtime.embeddings.base import Embedder
 from agent_runtime.errors import AgentError, ErrorClass
 from agent_runtime.knowledge.verification import EvidenceChecker
-from agent_runtime.tools.adapters import knowledge_tool
+from agent_runtime.tools.adapters import document_tools, knowledge_tool
 from agent_runtime.llm.gateway import LLMGateway
 from agent_runtime.orchestrator.engine import ExecutionEngine
 from agent_runtime.queue.commands import Command, CommandQueue
 from agent_runtime.registry.agent_registry import AgentRegistry
-from agent_runtime.schemas.common import ExecutionSpec, Passage
+from agent_runtime.schemas.common import ExecutionSpec, Passage, RetrievalRequest
 from agent_runtime.tools.registry import ToolRegistry
 
 log = logging.getLogger("agent_runtime.worker")
 
 #: Engine stage names -> Core event types the worker callback accepts (Ch.19.5).
+#: Searches of one retrieval plan running at once against the Core.
+PLAN_CONCURRENCY = 4
 EVENT_TYPES = {"stage": "execution.stage", "tool": "execution.tool"}
 MESSAGE_MAX = 1000
 
@@ -87,6 +89,42 @@ class AttemptCore:
                 log.warning("query embedding failed; tool search is lexical", exc_info=True)
         return await self.client.search_scoped(self.spec, self.claim.grant, query, document_ids, chunk_types, limit,
                                                vector, model)
+
+    async def search_plan(self, spec: ExecutionSpec, plan: list[RetrievalRequest]
+                          ) -> tuple[list[Passage], list[str]]:
+        """A retrieval plan (Ch.23.6): every distinct query is embedded once, the searches run a few at a time."""
+        queries = list(dict.fromkeys(q for r in plan for q in r.queries))
+        vectors: dict[str, list[float]] = {}
+        model = None
+        if self.embedder is not None and queries:
+            try:
+                vectors = dict(zip(queries, await self.embedder.embed(queries), strict=True))
+                model = self.embedder.model
+            except Exception:
+                log.warning("query embedding failed; searching lexically", exc_info=True)
+        if not vectors:
+            self.lexical_only = True
+        gate = asyncio.Semaphore(PLAN_CONCURRENCY)
+
+        async def one(r: RetrievalRequest) -> tuple[list[Passage], list[str]]:
+            async with gate:
+                return await self.client.search_many(
+                    spec, self.claim.grant, r.queries, r.document_ids, r.chunk_types, r.limit,
+                    [vectors[q] for q in r.queries] if vectors else None, model)
+
+        found: list[Passage] = []
+        seen: set[str] = set()
+        omitted: list[str] = []
+        for passages, gone in await asyncio.gather(*(one(r) for r in plan)):
+            found += [p for p in passages if p.chunk_id not in seen and not seen.add(p.chunk_id)]
+            omitted += [d for d in gone if d not in omitted]
+        return found, omitted
+
+    async def read_document(self, document_id: str, page_from: int | None, page_to: int | None,
+                            chunk_types: list[str] | None) -> tuple[str, list[Passage]]:
+        """Backs pdf_reader and pdf_table_extractor for this attempt."""
+        return await self.client.document_chunks(self.spec, self.claim.grant, document_id, page_from, page_to,
+                                                 chunk_types)
 
     async def project_context(self, spec: ExecutionSpec) -> dict | None:
         return await self.client.context(spec, self.claim.grant)
@@ -216,7 +254,7 @@ class Worker:
         spec = claim.spec
         core = AttemptCore(self.client, self.queue, claim, self.embedder)
         checker = EvidenceChecker(self.llm, core.usage_log) if self.verification else None
-        tools = self.tools.with_tools(knowledge_tool(core.tool_search))
+        tools = self.tools.with_tools(knowledge_tool(core.tool_search), *document_tools(core.read_document))
         engine = ExecutionEngine(self.agents, tools, self.llm, core, self.checkpointer,
                                  core.tool_log, core.usage_log, checker, self.sources)
         run = asyncio.create_task(self._run(engine, core, claim))

@@ -54,6 +54,15 @@ class AgentOutput(Strict):
     handoffs: list[HandoffProposal] = Field(default_factory=list)
 
 
+class RetrievalRequest(Strict):
+    """One authorised search of an agent's retrieval plan (Ch.23.6): up to 5 queries, optionally narrowed to some of
+    the execution's documents and to chunk types; the Core fuses the queries' ranks."""
+    queries: list[str] = Field(min_length=1, max_length=5)
+    document_ids: list[str] = Field(default_factory=list)
+    chunk_types: list[str] | None = None
+    limit: int = Field(default=12, ge=1, le=50)
+
+
 class ExecutionSpec(Strict):
     """Returned by the Core API when a worker claims an attempt."""
     execution_id: str

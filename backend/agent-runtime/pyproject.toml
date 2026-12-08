@@ -87,5 +87,5 @@ type = "forbidden"
 source_modules = ["agent_runtime.agents", "agent_runtime.tools", "agent_runtime.registry", "agent_runtime.llm",
                   "agent_runtime.api", "agent_runtime.catalog", "agent_runtime.schemas", "agent_runtime.intent",
                   "agent_runtime.ingestion", "agent_runtime.embeddings", "agent_runtime.knowledge",
-                  "agent_runtime.scholarly"]
+                  "agent_runtime.scholarly", "agent_runtime.evals"]
 forbidden_modules = ["langgraph"]

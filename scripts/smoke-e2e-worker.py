@@ -122,7 +122,8 @@ for event, data in user.stream(f"/api/v1/executions/{eid}/events"):
         stages.append(data.get("name"))
 elapsed = time.monotonic() - started
 check("SSE status sequence", statuses[-1:] == ["COMPLETED"] and "RUNNING" in statuses, " -> ".join(statuses))
-check("SSE stages", stages[:2] == ["retrieving_context", "reasoning"], ", ".join(stages))
+# U13: Literature Review reads each document on its own before the synthesis call.
+check("SSE stages", stages[:3] == ["retrieving_context", "reading_documents", "reasoning"], ", ".join(stages))
 check("finished within 30 s", elapsed < 30, f"{elapsed:.1f} s")
 
 s, view = user.call("GET", f"/api/v1/executions/{eid}")

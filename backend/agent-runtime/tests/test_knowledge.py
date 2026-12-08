@@ -16,6 +16,7 @@ from agent_runtime.orchestrator.engine import ExecutionEngine
 from agent_runtime.registry.agent_registry import AgentRegistry
 from agent_runtime.schemas.common import AgentOutput, Claim, EvidenceRef, ExecutionSpec, FindingType, Passage
 from agent_runtime.tools.registry import ToolRegistry
+from tests.scripted import record_reply
 from tests.test_core_client import claimed, client
 from tests.test_engine import CONFIG, TEXT
 
@@ -126,6 +127,8 @@ class Reply:
         self.replies = list(replies)
 
     async def complete(self, **kw):
+        if (reply := record_reply(kw)) is not None:
+            return reply
         item = self.replies.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -212,8 +215,8 @@ def test_fake_provider_runs_end_to_end_with_context_summary_and_verification():
     assert supported and all(c["finding_type"] == "SUPPORTED" for c in supported)
     assert {c["verdict"] for c in result["evidence_checks"]} == {"SUPPORTS"}
     assert any("Broken.pdf" in x for x in result["output"]["limitations"])
-    assert [u["purpose"] for u in usage] == ["summary", "agent", "verification"]
-    assert core.stages == ["retrieving_context", "reasoning", "verifying_evidence"]
+    assert [u["purpose"] for u in usage] == ["summary", "agent", "agent", "verification"]
+    assert core.stages == ["retrieving_context", "reading_documents", "reasoning", "verifying_evidence"]
 
 
 # ---- Core client -----------------------------------------------------------------------------------------------

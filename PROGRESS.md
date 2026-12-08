@@ -20,7 +20,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U10 | Ingestion pipeline | DONE |
 | U11 | Knowledge Hub | DONE |
 | U12 | Research Discovery agent | DONE |
-| U13 | Literature Review agent | TODO |
+| U13 | Literature Review agent | DONE |
 | U14 | Research Gap agent and handoffs | TODO |
 | U15 | Frontend foundation | TODO |
 | U16 | Frontend workspace | TODO |
@@ -829,6 +829,71 @@ python3 scripts/smoke-discovery.py
 
 **Next unit**: U13, Literature Review agent.
 
+## U13: Literature Review agent
+
+**Built** (blueprint Ch.12.4, Ch.11.5, Ch.23.6, Appendix E; Phase 4 of Ch.31.7)
+- Per document first, then synthesis (Ch.12.4 governing rule), as an optional phase of the execution engine (D59):
+  - An agent that names a `record_model` gives a retrieval plan instead of plain queries. Literature Review searches
+    within each selected document: the review dimensions (up to 5 queries fused per search, 12 passages) plus its
+    tables (3 TABLE passages; Ch.23.6 "pull tables for results") (A70). The worker embeds each distinct query once
+    and runs the searches 4 at a time.
+  - A new `extract` node reads the documents 4 at a time, one call per document on that document's passages only
+    (about 4,000 tokens; A71), with one repair. Each batch is a checkpoint, so a retry does not read finished
+    documents again. A document without passages, or whose record never matches its schema, is reported missing
+    (A72). The stage event `reading_documents` reports progress.
+  - The platform checks every record (D60): one cell per requested dimension in order; a value must cite a passage
+    of its own document, and every number in it must appear in a cited passage ("numerical results must quote the
+    table or sentence"); otherwise the cell becomes "not reported". Findings in the record keep only located quotes.
+  - The synthesis call sees the checked records, the cited passages first (4 per document, within the 30,000-token
+    budget) and the project knowledge, and writes the summary, claims, common findings and disagreements. The matrix
+    and the per-paper summaries are then built from the records, never from the synthesis call, in the order of
+    the selection; every selected document is in the matrix or named in the limitations, and the number of "not
+    reported" cells is stated.
+- Document tools (gap of Ch.16.2, D56): `pdf_reader` (up to 10 pages, at most 40,000 characters, each stored
+  passage marked `[[chunk:<id>]]`) and `pdf_table_extractor` (TABLE chunks of a document or a page, caption from a
+  leading "Table ..." line), both bound to the attempt's grant. Passages returned by `knowledge_search`,
+  `pdf_reader` and `pdf_table_extractor` become citable evidence for the run (D58).
+- Core: `GET /internal/v1/executions/{id}/documents/{documentId}/chunks?pageFrom&pageTo&types` returns a readable
+  document's active chunks in reading order (title, at most 200 chunks, ranges of at most 10 pages). The document
+  must be in the execution's selection (else 403) and readable (else 404 `DOCUMENT_NOT_READABLE`); the attempt
+  must be running. The rendered Markdown of an output now includes the per-paper summaries, the comparison matrix
+  with document titles, common findings and disagreements (D57).
+- Evaluation (Ch.12.4 measures): `python -m agent_runtime.evals.review gold.json run.json` reports document
+  coverage, matrix cell accuracy, evidence support precision and the "not reported" rate (A75);
+  `evals/agents/literature-review/gold-sample.json` documents the gold format with two generated papers.
+- `scripts/smoke-literature-review.py`; `smoke-e2e-worker.py` expects the new `reading_documents` stage.
+
+**Tests**: Java 207 (was 205): document chunks route (range, types, order, selection 403, missing grant,
+unreadable 404) and the rendered review Markdown (titles, escaped table cells, findings, disagreements). Python 188
+(was 177): retrieval plan per document, record checks (cited values kept; uncited, foreign-document and
+unquoted-number cells set to "not reported"; missing dimensions; unlocated findings), an end-to-end review on the
+fake provider with a missing document, a retry that does not re-read documents, a record that never matches its
+schema, `pdf_reader` markers, page grouping and size limit, `pdf_table_extractor`, a tool-read table quoted as
+SUPPORTED evidence, the client's document read (UUID check), plan search with one embedding batch, and the eval
+scorer. The blueprint's scripted-LLM engine tests are unchanged in substance: record calls are answered by the
+fake provider (`tests/scripted.py`). 3 import contracts kept.
+
+**Verified live** (Compose stack, API, runtime, agent worker, ingestion worker; fake LLM and embeddings):
+`smoke-literature-review.py` passed 13/13 in 18 s: two generated papers ingested; the review completed with one
+matrix row per paper in selection order, four dimensions each, every reported cell citing chunks of its own paper;
+two paper summaries; common findings; stages `retrieving_context, reading_documents, reasoning,
+verifying_evidence`; 3 agent calls (2 extractions + synthesis); export Markdown with the matrix and paper titles;
+4 PROPOSED findings. Eval on the gold sample with the fake provider: coverage 1.0, cell accuracy 0.625, evidence
+support precision 1.0 (the fake quotes the first passage that mentions a dimension, so its accuracy says nothing
+about a real model). All seven earlier smokes also pass.
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh; scripts/run-runtime.sh; scripts/run-worker.sh; scripts/run-ingestion-worker.sh
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-literature-review.py)
+(cd backend/agent-runtime && uv run python -m agent_runtime.evals.review gold.json run.json)
+(cd backend/api && mvn -B clean test)
+(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
+```
+
+**Next unit**: U14, Research Gap agent and handoffs.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -887,6 +952,11 @@ python3 scripts/smoke-discovery.py
 | D53 | U12 | No Semantic Scholar adapter | Ch.16.3 makes it enrichment only (1/s); OpenAlex + Crossref already cover search and DOI checks. Added when a unit needs its citation graph |
 | D54 | U12 | The ingestion worker verifies an uploaded paper's DOI and sends `metadata.verification`; the Core applies it | Resolves the gap "verification needs external calls but only Python may make them" without a Core→runtime call |
 | D55 | U12 | The governing rule of Ch.12.3 is enforced in code after validation (unknown records dropped, bibliographic fields copied from the tool record) and the search log is rebuilt from the tool calls | The blueprint states the rule for the model; enforcing it makes it hold even when the model does not follow it |
+| D56 | U13 | New internal endpoint `GET /internal/v1/executions/{id}/documents/{documentId}/chunks`; `pdf_reader` and `pdf_table_extractor` read the stored, cleaned chunks rather than the PDF file | Ch.16.2 lists both tools but no Core route backs them; chunks are what citations point at, and the runtime never touches object storage for agents |
+| D57 | U13 | `rendered_markdown` includes the Literature Review parts (paper summaries, matrix with document titles, common findings, disagreements) | Export would otherwise drop the review's main product; the web client still renders the interactive view (Ch.9.4) |
+| D58 | U13 | `pdf_reader` page text marks each stored passage with `[[chunk:<id>]]`, and passages returned by tools during a run become citable evidence | The catalog's `PageText` has no chunk ids; without them nothing read through a tool could be cited (Ch.24.1) |
+| D59 | U13 | The engine gains an optional per-document phase (`record_model`, retrieval plan, `extract` node, checkpoint per batch of 4); the per-document `PaperRecord` is internal to the runtime and the output schema is unchanged | Ch.12.4 "runs per document first, then synthesises" and Ch.23.6 per-document retrieval; one call over all documents would not fit 30 papers in the context budget |
+| D60 | U13 | A matrix cell without a cited passage of its own document, or with a number missing from its cited passages, is set to "not reported" by the platform | Enforces Ch.12.4 ("not reported rather than inferring"; "numerical results must quote the table or sentence") whatever the model does, like D55 |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -961,6 +1031,12 @@ python3 scripts/smoke-discovery.py
 | A67 | U12 | Same work (Ch.24.5): same DOI, or same title fingerprint and first author with years at most 2 apart (preprint and publication). The runtime keeps the published version within one run; the Core skips DOIs already in the project and stores a fingerprint match as a merge proposal for the user. |
 | A68 | U12 | A run verifies at most 100 candidates, 4 at a time; the Core stores at most 200. `verified_at` is the time of the check; UNVERIFIED leaves it empty. |
 | A69 | U12 | The fake scholarly provider can look up only the DOIs it produced in the same worker process; any other DOI is UNVERIFIED (never NOT_FOUND). |
+| A70 | U13 | Literature Review retrieval: per document, one search over the dimension queries (12 passages, TEXT/TABLE/ABSTRACT) and one TABLE search (3 passages); 4 searches run at once. |
+| A71 | U13 | An extraction call sees at most 12 passages / about 4,000 tokens of its document and no project knowledge; the synthesis call sees the records, at most 4 passages per document (cited ones first) and the project knowledge. Extraction output is capped at 3,000 tokens. |
+| A72 | U13 | Documents are read 4 at a time. A record that fails its schema after the repair, or a document with no passages, makes that document "missing" (reported in the limitations); the run goes on with the others. |
+| A73 | U13 | "not reported", "not stated", "n/a", "none reported" and empty values count as not reported; dimensions are matched ignoring case; a dimension the record leaves out becomes "not reported". |
+| A74 | U13 | Document reads: at most 200 chunks and 10 pages per call; `pdf_reader` returns at most 40,000 characters; `pdf_table_extractor` without a page returns every table of the document. |
+| A75 | U13 | Eval rules: a gold cell is either `not_reported` or a list of terms the value must contain; a document without a matrix row counts all its cells wrong; support precision leaves UNCHECKED verdicts out. |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -970,7 +1046,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Gap | Resolve in |
 |---|---|
 | No internal endpoint to give the runtime project header, visible notes, approved findings/outputs, conversation summary | Done in U11 (D43) |
-| No internal endpoints backing `pdf_reader` / `pdf_table_extractor` | U13 (the scoped search of D47 is their base) |
+| No internal endpoints backing `pdf_reader` / `pdf_table_extractor` | Done in U13 (D56) |
 | Who writes the rolling conversation summary is unspecified | Decided in U11 (D42) |
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | Done in U12 (D54, D50) |
 | Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | Claims: decided in U11 (D40); Discovery: done in U12 |
@@ -1000,6 +1076,11 @@ Found during the first full read (details in the analysis of 2026-12-07):
   run with real OpenAlex and Crossref should be watched for parsing gaps.
 - The fake scholarly provider keeps its records in the worker process: after a worker restart, its earlier DOIs
   verify as UNVERIFIED.
+
+- The Literature Review gold sample only shows the format; matrix cell accuracy means something only on a gold set
+  built from your own papers and run with a real model (Ch.12.4).
+- A 30-document review makes 31 model calls; with large papers it can approach the 250,000-token budget of the
+  manifest.
 
 - VS Code's Java extension can compile into `backend/api/target/classes` in the background; if Maven reports
   "Unresolved compilation problems", run `mvn clean test`.

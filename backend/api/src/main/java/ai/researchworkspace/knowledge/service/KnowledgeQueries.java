@@ -65,6 +65,17 @@ public class KnowledgeQueries {
     }
 
     /** Documents of the scope that retrieval cannot read (Ch.8.2 {@code omittedDocuments}). */
+    /** Titles of the project's documents (source title, else filename), for rendering outputs. */
+    public Map<UUID, String> documentTitles(UUID projectId, Collection<UUID> documentIds) {
+        return knowledge.documentTitles(projectId, documentIds);
+    }
+
+    /** One document's chunks in reading order, for the runtime's document tools (Ch.16.2 pdf_reader). */
+    public List<Passage> documentChunks(UUID projectId, UUID documentId, Integer pageFrom, Integer pageTo,
+                                        Collection<String> chunkTypes, int limit) {
+        return knowledge.documentChunks(projectId, documentId, pageFrom, pageTo, chunkTypes, limit);
+    }
+
     public List<DocumentAvailability> unavailableDocuments(UUID projectId, Collection<UUID> documentIds) {
         return knowledge.unavailable(projectId, documentIds);
     }

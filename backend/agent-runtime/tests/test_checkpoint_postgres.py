@@ -11,6 +11,7 @@ from agent_runtime.llm.gateway import LLMResponse, ToolCall
 from agent_runtime.orchestrator.checkpoint import postgres_checkpointer
 from agent_runtime.orchestrator.engine import ExecutionEngine
 from agent_runtime.schemas.common import ExecutionSpec
+from tests.scripted import record_reply
 from tests.test_engine import CONFIG, FakeCore, Script, build, final
 
 docker = pytest.importorskip("docker")
@@ -101,6 +102,8 @@ def test_transient_failure_retries_from_the_last_checkpoint(database):
 
     class Flaky(Script):
         async def complete(self, **kw):
+            if (reply := record_reply(kw)) is not None:
+                return reply
             calls["n"] += 1
             item = self.replies.pop(0)
             if isinstance(item, Exception):
@@ -145,6 +148,6 @@ def test_resumed_execution_copies_the_failed_runs_thread(database):
 
     asyncio.run(flow())
     assert [r["status"] for r in client.results] == ["FAILED", "COMPLETED"]
-    assert client.searches == 1
+    assert client.searches == 2   # one retrieval plan (d1: dimensions + tables), not repeated
     with psycopg.connect(database["admin"], autocommit=True) as conn:
         assert conn.execute("SELECT count(*) FROM agent_rt.checkpoints WHERE thread_id = 'pg-src'").fetchone()[0] > 0

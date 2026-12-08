@@ -16,7 +16,13 @@ the result carries the full ``context_manifest``. With an ``EvidenceChecker`` a 
 U12: every tool call is recorded (``tool_records``) so an agent can check its output against what the tools really
 returned (``BaseAgent.verify_tools``); agents that work from tools may run without project passages; and with a
 ``SourceVerifier`` the ``check`` node also verifies every candidate source (Ch.24.4), returned as ``source_checks``.
+
+U13: an agent with a ``record_model`` works per document first (Ch.12.4, Ch.23.6). ``retrieve`` runs the agent's
+retrieval plan (searches within each document), then an ``extract`` node reads the documents a few at a time, one
+call per document, checkpointing after each batch so a retry does not read them again; the synthesis call then sees
+the checked records. Passages returned by tools during the run become citable evidence too.
 """
+import asyncio
 from datetime import UTC, datetime
 import logging
 import json
@@ -35,8 +41,12 @@ from agent_runtime.knowledge.summary import summarise
 from agent_runtime.knowledge.verification import EvidenceChecker
 from agent_runtime.llm.gateway import LLMGateway
 from agent_runtime.registry.agent_registry import AgentRegistry
-from agent_runtime.schemas.common import ExecutionSpec, Passage
+from agent_runtime.schemas.common import ExecutionSpec, Passage, RetrievalRequest
+from agent_runtime.tools.adapters import citable_passages
 from agent_runtime.tools.registry import ToolGateway, ToolRegistry
+
+#: Documents read concurrently by one ``extract`` step (each step is one checkpoint).
+EXTRACT_BATCH = 4
 
 ASK_USER = {"name": "ask_user", "description": "Ask the researcher one blocking question.",
             "parameters": {"type": "object", "properties": {"question": {"type": "string"}},
@@ -51,6 +61,8 @@ class CoreApi(Protocol):
     lexical_only: bool
 
     async def search_knowledge(self, spec: ExecutionSpec, queries: list[str]) -> list[Passage]: ...
+    # Optional (U13): runs a retrieval plan; returns passages and the ids of selected documents it cannot read.
+    # async def search_plan(self, spec, requests: list[RetrievalRequest]) -> tuple[list[Passage], list[str]]: ...
     async def project_context(self, spec: ExecutionSpec) -> dict | None: ...
     async def save_conversation_summary(self, spec: ExecutionSpec, through_seq: int, summary: str) -> bool: ...
     async def emit(self, spec: ExecutionSpec, event_type: str, payload: dict) -> None: ...
@@ -72,6 +84,11 @@ class State(TypedDict, total=False):
     evidence_checks: list[dict]
     tool_records: list[dict]
     source_checks: list[dict]
+    knowledge: str
+    doc_passages: dict[str, list[dict]]
+    records: dict[str, dict]
+    missing: list[str]
+    names: dict[str, str]
 
 
 class ExecutionEngine:
@@ -96,15 +113,62 @@ class ExecutionEngine:
         async def retrieve(state: State) -> State:
             await self._guard(spec, 0)
             await self.core.emit(spec, "stage", {"name": "retrieving_context"})
-            found = await self.core.search_knowledge(spec, agent.retrieval_queries(data))
+            plan = agent.retrieval_plan(data)
+            if plan is not None:
+                found, _ = await self._search_plan(spec, plan)
+            else:
+                found = await self.core.search_knowledge(spec, agent.retrieval_queries(data))
             if not found and agent.needs_passages:
                 raise AgentError(ErrorClass.INPUT, "NO_CONTEXT", "no readable passages found")
             context = await self.core.project_context(spec)
             summary, through = await self._summary(spec, context)
-            ctx = assemble(context, found, summary, through, getattr(self.core, "lexical_only", False))
-            return {"passages": [p.model_dump() for p in ctx.passages], "manifest": ctx.manifest,
-                    "limitations": ctx.limitations,
-                    "messages": agent.build_messages(data, ctx.passages, ctx.block())}
+            lexical = getattr(self.core, "lexical_only", False)
+            if agent.record_model is None:
+                ctx = assemble(context, found, summary, through, lexical)
+                return {"passages": [p.model_dump() for p in ctx.passages], "manifest": ctx.manifest,
+                        "limitations": ctx.limitations,
+                        "messages": agent.build_messages(data, ctx.passages, ctx.block())}
+            # Per document: the project knowledge goes to the synthesis call only; passages stay grouped.
+            ctx = assemble(context, [], summary, through, lexical)
+            by_doc: dict[str, list[dict]] = {}
+            for p in found:
+                by_doc.setdefault(p.document_id, []).append(p)
+            doc_passages = {d: [p.model_dump() for p in agent.record_passages(ps)] for d, ps in by_doc.items()}
+            names = {d.get("documentId"): d.get("filename") or d.get("documentId")
+                     for d in (context or {}).get("omittedDocuments", [])}
+            names |= {d: ps[0]["title"] for d, ps in doc_passages.items() if ps}
+            return {"passages": [p for ps in doc_passages.values() for p in ps], "manifest": ctx.manifest,
+                    "limitations": ctx.limitations, "knowledge": ctx.block(), "doc_passages": doc_passages,
+                    "records": {}, "missing": [], "names": names}
+
+        async def extract(state: State) -> State:
+            records, missing = dict(state.get("records", {})), list(state.get("missing", []))
+            docs = agent.documents(data)
+            todo = [d for d in docs if d not in records and d not in missing][:EXTRACT_BATCH]
+            tokens = state.get("tokens", 0)
+            await self._guard(spec, tokens)
+            await self.core.emit(spec, "stage", {"name": "reading_documents", "done": len(records) + len(missing),
+                                                 "total": len(docs)})
+            doc_passages = state.get("doc_passages", {})
+            results = await asyncio.gather(*(self._read_document(agent, spec, data, d, doc_passages.get(d, []))
+                                             for d in todo))
+            notes = list(state.get("notes", []))
+            for d, (record, used, more) in zip(todo, results, strict=True):
+                tokens += used
+                notes += more
+                if record is None:
+                    missing.append(d)
+                else:
+                    records[d] = record
+            out: State = {"records": records, "missing": missing, "tokens": tokens, "notes": notes}
+            if all(d in records or d in missing for d in docs):
+                passages = [Passage.model_validate(p) for p in state["passages"]]
+                recs = [agent.record_model.model_validate(records[d]) for d in docs if d in records]
+                out["messages"] = agent.synthesis_messages(data, recs, missing, passages, state.get("knowledge", ""))
+                out["manifest"] = {**state.get("manifest", {}),
+                                   "chunkIds": [p.chunk_id for p in passages],
+                                   "documents": {"read": [d for d in docs if d in records], "missing": missing}}
+            return out
 
         async def model(state: State) -> State:
             await self._guard(spec, state.get("tokens", 0))
@@ -135,6 +199,7 @@ class ExecutionEngine:
             gateway = ToolGateway(self.tools, cfg.tools, spec, state.get("tool_used", {}), self.tool_log)
             messages = list(state["messages"])
             records = list(state.get("tool_records", []))
+            passages = list(state.get("passages", []))
             for call in state["pending_calls"]:
                 if call["name"] == "ask_user":
                     continue
@@ -143,11 +208,15 @@ class ExecutionEngine:
                 result = await gateway.invoke(call["call_id"], call["name"], call["arguments"])
                 records.append({"tool_id": call["name"], "arguments": call["arguments"], "at": at,
                                 "outcome": result.get("outcome"), "data": result.get("data")})
+                if result.get("outcome") == "OK":
+                    have = {p["chunk_id"] for p in passages}
+                    passages += [p.model_dump() for p in citable_passages(call["name"], result.get("data"))
+                                 if p.chunk_id not in have]
                 body = json.dumps(result).replace("<", "\\u003c")
                 messages.append({"role": "tool", "call_id": call["call_id"],
                                  "content": f"<untrusted_data>{body}</untrusted_data>"})
             return {"messages": messages, "tool_used": dict(gateway.used), "tool_records": records,
-                    "tool_rounds": state.get("tool_rounds", 0) + 1}
+                    "passages": passages, "tool_rounds": state.get("tool_rounds", 0) + 1}
 
         def ask(state: State) -> State:
             # A resumed node re-runs from its first line: keep it free of side effects.
@@ -173,7 +242,13 @@ class ExecutionEngine:
             passages = [Passage.model_validate(p) for p in state["passages"]]
             checked, notes = agent.verify(parsed, passages)
             checked, tool_notes = agent.verify_tools(checked, state.get("tool_records", []), data)
-            notes = notes + tool_notes
+            notes = list(state.get("notes", [])) + notes + tool_notes
+            if agent.record_model is not None:
+                docs = agent.documents(data)
+                recs = [agent.record_model.model_validate(state["records"][d]) for d in docs
+                        if d in state.get("records", {})]
+                checked, more = agent.combine(checked, recs, state.get("missing", []), state.get("names", {}), data)
+                notes += more
             extra = [x for x in state.get("limitations", []) if x not in checked.limitations]
             if extra:
                 checked = checked.model_copy(update={"limitations": checked.limitations + extra})
@@ -194,10 +269,17 @@ class ExecutionEngine:
 
         g = StateGraph(State)
         for name, fn in [("retrieve", retrieve), ("model", model), ("tools", run_tools),
-                         ("ask", ask), ("validate", validate), ("check", check)]:
+                         ("ask", ask), ("validate", validate), ("check", check), ("extract", extract)]:
             g.add_node(name, fn)
         g.add_edge(START, "retrieve")
-        g.add_edge("retrieve", "model")
+        if agent.record_model is None:
+            g.add_edge("retrieve", "model")
+        else:
+            g.add_edge("retrieve", "extract")
+            docs = agent.documents(data)
+            g.add_conditional_edges("extract", lambda s: "model" if all(
+                d in s.get("records", {}) or d in s.get("missing", []) for d in docs) else "extract",
+                ["extract", "model"])
         g.add_conditional_edges("model", lambda s: "tools" if s["pending_calls"] else "validate",
                                 ["tools", "validate"])
         g.add_edge("tools", "ask")
@@ -206,6 +288,48 @@ class ExecutionEngine:
         g.add_conditional_edges("validate", lambda s: done if "output" in s else "model", [done, "model"])
         g.add_edge("check", END)
         return g.compile(checkpointer=self.checkpointer)
+
+    async def _search_plan(self, spec: ExecutionSpec, plan: list[RetrievalRequest]
+                           ) -> tuple[list[Passage], list[str]]:
+        """Runs a retrieval plan through the Core, or as one plain search when the Core client has no plan support."""
+        run = getattr(self.core, "search_plan", None)
+        if run is not None:
+            return await run(spec, plan)
+        queries = list(dict.fromkeys(q for r in plan for q in r.queries))[:5]
+        return await self.core.search_knowledge(spec, queries), []
+
+    async def _read_document(self, agent: BaseAgent, spec: ExecutionSpec, data, document_id: str,
+                             raw: list[dict]) -> tuple[dict | None, int, list[str]]:
+        """One extraction call for one document (Ch.12.4 "per document first"); one repair; None when unreadable."""
+        if not raw:
+            return None, 0, [f"{document_id}: no readable passages"]
+        passages = [Passage.model_validate(p) for p in raw]
+        cfg, model_cls = agent.config, agent.record_model
+        messages, used = agent.record_messages(data, document_id, passages), 0
+        for attempt in range(cfg.execution.max_repairs + 1):
+            started = time.monotonic()
+            reply = await self.llm.complete(
+                model_alias=cfg.model.model_alias, messages=messages, tools=[],
+                response_schema=model_cls.model_json_schema(), temperature=cfg.model.temperature,
+                max_output_tokens=min(cfg.model.max_output_tokens, 3000))
+            used += reply.input_tokens + reply.output_tokens
+            self.usage_log({"execution_id": spec.execution_id, "attempt_no": spec.attempt_no,
+                            "purpose": "agent", "provider": reply.provider, "model": reply.model,
+                            "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
+                            "latency_ms": int((time.monotonic() - started) * 1000)})
+            try:
+                record = model_cls.model_validate_json(reply.text)
+            except ValidationError as exc:
+                messages = messages + [{"role": "assistant", "content": reply.text},
+                                       {"role": "user", "content": "Return only JSON matching the schema. Errors: "
+                                        + json.dumps(exc.errors(include_url=False, include_context=False,
+                                                                include_input=False))[:1500]}]
+                continue
+            if getattr(record, "document_id", document_id) != document_id:
+                record = record.model_copy(update={"document_id": document_id})
+            checked, notes = agent.check_record(record, passages, data)
+            return checked.model_dump(mode="json"), used, notes
+        return None, used, [f"{document_id}: the record did not match its schema after {attempt + 1} tries"]
 
     async def _summary(self, spec: ExecutionSpec, context: dict | None) -> tuple[str | None, int | None]:
         """Folds messages older than the recent ones into the rolling summary and stores it (Ch.8.2)."""
@@ -230,7 +354,8 @@ class ExecutionEngine:
         except ValidationError as exc:
             raise AgentError(ErrorClass.INPUT, "INPUT_INVALID", str(exc)[:500]) from exc
         graph = self._graph(agent, spec, data)
-        config = {"configurable": {"thread_id": spec.execution_id}, "recursion_limit": 60}
+        steps = len(agent.documents(data)) // EXTRACT_BATCH + 1 if agent.record_model is not None else 0
+        config = {"configurable": {"thread_id": spec.execution_id}, "recursion_limit": 60 + steps}
         snapshot = await graph.aget_state(config)
         if user_answer is not None and snapshot.interrupts:
             start: Any = Command(resume=user_answer)

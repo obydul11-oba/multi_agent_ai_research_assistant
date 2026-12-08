@@ -297,4 +297,46 @@ public class KnowledgeRepository {
                 """).param("p", projectId).param("s", sourceId).param("doi", doi).param("vs", status)
                 .param("m", metadataJson).update();
     }
+
+    /**
+     * Active chunks of a readable document's current version in reading order (pdf_reader, pdf_table_extractor),
+     * optionally only those overlapping a page range and of some chunk types. Title: the paper's source title, else
+     * the filename.
+     */
+    public List<Passage> documentChunks(UUID projectId, UUID documentId, Integer pageFrom, Integer pageTo,
+                                        Collection<String> chunkTypes, int limit) {
+        return jdbc.sql("""
+                SELECT c.id, d.id AS document_id, v.version_no, coalesce(s.title, d.filename) AS title, c.page_start,
+                       c.page_end, c.section_path, c.chunk_type, c.content
+                FROM documents d
+                JOIN document_versions v ON v.id = d.current_version_id AND v.project_id = :p
+                JOIN document_chunks c ON c.document_version_id = v.id AND c.project_id = :p AND c.active
+                LEFT JOIN project_sources s ON s.id = d.source_id AND s.project_id = :p
+                WHERE d.project_id = :p AND d.id = :d AND d.deleted_at IS NULL AND d.status IN ('READY','PARTIAL')
+                  AND (cast(:from AS int) IS NULL OR c.page_end >= cast(:from AS int))
+                  AND (cast(:to AS int) IS NULL OR c.page_start <= cast(:to AS int))
+                  AND c.chunk_type = ANY(:types)
+                ORDER BY c.ordinal
+                LIMIT :limit
+                """).param("p", projectId).param("d", documentId).param("from", pageFrom).param("to", pageTo)
+                .param("types", chunkTypes.toArray(String[]::new)).param("limit", limit)
+                .query((rs, i) -> new Passage(rs.getObject("id", UUID.class), rs.getObject("document_id", UUID.class),
+                        rs.getInt("version_no"), rs.getString("title"), rs.getInt("page_start"), rs.getInt("page_end"),
+                        rs.getString("section_path"), rs.getString("chunk_type"), rs.getString("content"), null, 0))
+                .list();
+    }
+
+    public Map<UUID, String> documentTitles(UUID projectId, Collection<UUID> documentIds) {
+        Map<UUID, String> out = new HashMap<>();
+        if (documentIds.isEmpty()) {
+            return out;
+        }
+        jdbc.sql("""
+                SELECT d.id, coalesce(s.title, d.filename) AS title FROM documents d
+                LEFT JOIN project_sources s ON s.id = d.source_id AND s.project_id = :p
+                WHERE d.project_id = :p AND d.id = ANY(:ids)
+                """).param("p", projectId).param("ids", documentIds.toArray(UUID[]::new))
+                .query((rs, i) -> out.put(rs.getObject("id", UUID.class), rs.getString("title"))).list();
+        return out;
+    }
 }

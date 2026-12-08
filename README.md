@@ -94,6 +94,10 @@ Review twice and checks findings with verified evidence, review, sources, search
 Compare embedding models on your own labelled pairs with
 `(cd backend/agent-runtime && uv run python -m agent_runtime.embeddings.benchmark benchmarks/sample-pairs.jsonl)`.
 
+Compare papers (Literature Review): with all four processes running, `(cd backend/agent-runtime && uv run python
+../../scripts/smoke-literature-review.py)` ingests two generated papers, reviews them document by document, checks
+the comparison matrix and scores it against `evals/agents/literature-review/gold-sample.json`.
+
 Find papers (Research Discovery): with the API and `scripts/run-worker.sh` running, `python3
 scripts/smoke-discovery.py` runs a discovery and checks that its candidates arrive as CANDIDATE sources, verified,
 without duplicates. By default the scholarly sources are fake (`SCHOLARLY_PROVIDER=fake`); set

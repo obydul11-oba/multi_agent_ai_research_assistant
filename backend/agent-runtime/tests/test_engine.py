@@ -15,6 +15,7 @@ from agent_runtime.registry.agent_registry import AgentRegistry
 from agent_runtime.registry.config import AgentConfig
 from agent_runtime.schemas.common import ExecutionSpec, Passage
 from agent_runtime.tools.registry import Tool, ToolRegistry
+from tests.scripted import record_reply
 
 CONFIG = AgentConfig(
     id="literature-review", version="1.0.0", name="Literature Review Agent",
@@ -65,6 +66,8 @@ class Script:
         self.replies = list(replies)
 
     async def complete(self, **kw):
+        if (reply := record_reply(kw)) is not None:
+            return reply
         return self.replies.pop(0)
 
 
@@ -147,6 +150,8 @@ def test_cancellation():
 def test_retry_resumes_from_checkpoint():
     class Flaky(Script):
         async def complete(self, **kw):
+            if (reply := record_reply(kw)) is not None:
+                return reply
             item = self.replies.pop(0)
             if isinstance(item, Exception):
                 raise item

@@ -109,6 +109,12 @@ public final class TestAgents {
      * Returns the chunk id.
      */
     public static UUID chunk(JdbcClient jdbc, UUID projectId, UUID documentId, int page, String content) {
+        return chunk(jdbc, projectId, documentId, page, content, "TEXT");
+    }
+
+    /** As above, with a chunk type (TEXT, TABLE, ABSTRACT, CAPTION, REFERENCE). */
+    public static UUID chunk(JdbcClient jdbc, UUID projectId, UUID documentId, int page, String content,
+                             String chunkType) {
         UUID version = jdbc.sql("SELECT current_version_id FROM documents WHERE id = :d").param("d", documentId)
                 .query((rs, i) -> rs.getObject(1, UUID.class)).optional().orElse(null);
         if (version == null) {
@@ -125,9 +131,10 @@ public final class TestAgents {
                 INSERT INTO document_chunks (project_id, document_version_id, ordinal, chunk_type, section_path,
                     page_start, page_end, content, token_count)
                 VALUES (:p, :v, (SELECT coalesce(max(ordinal), 0) + 1 FROM document_chunks WHERE document_version_id = :v),
-                    'TEXT', 'Results', :page, :page, :content, 50)
+                    :type, 'Results', :page, :page, :content, 50)
                 RETURNING id
                 """).param("p", projectId).param("v", version).param("page", page).param("content", content)
+                .param("type", chunkType)
                 .query(UUID.class).single();
     }
 

@@ -15,6 +15,7 @@ from agent_runtime.queue.commands import Command
 from agent_runtime.registry.agent_registry import AgentRegistry
 from agent_runtime.schemas.common import ExecutionSpec, Passage
 from agent_runtime.tools.registry import ToolRegistry
+from tests.scripted import record_reply
 from tests.test_engine import CONFIG, TEXT, final
 
 QUOTE = "reached 91.2 percent accuracy on the held-out"
@@ -57,6 +58,10 @@ class FakeClient:
         if not self.passages:
             return []
         return [Passage(chunk_id="c1", document_id="d1", title="T", page_start=4, text=TEXT)]
+
+    async def search_many(self, spec, grant, queries, document_ids, chunk_types, limit, embeddings=None,
+                          embedding_model=None):
+        return await self.search_knowledge(spec, grant, queries), []
 
     async def event(self, spec, grant, event_type, data):
         self.events.append((event_type, data))
@@ -122,6 +127,8 @@ class Script:
         self.replies = list(replies)
 
     async def complete(self, **kw):
+        if (reply := record_reply(kw)) is not None:
+            return reply
         item = self.replies.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -161,8 +168,9 @@ def test_completed_run_is_delivered_with_its_context_then_acknowledged():
                                                       "numeric": "ok"}}]
     # Lexical-only retrieval is stated as a limitation of the output (Ch.8.2).
     assert any("full-text search only" in x for x in result["output"]["limitations"])
-    assert client.stages() == ["retrieving_context", "reasoning", "verifying_evidence"]
-    assert [u["purpose"] for u in client.usage_items] == ["agent", "verification"]
+    # U13: Literature Review reads each document on its own before the synthesis call.
+    assert client.stages() == ["retrieving_context", "reading_documents", "reasoning", "verifying_evidence"]
+    assert [u["purpose"] for u in client.usage_items] == ["agent", "agent", "verification"]
     assert queue.acked == ["1-0"]
 
 
@@ -206,7 +214,7 @@ def test_transient_failure_then_retry_resumes_from_the_checkpoint():
     first, second = client.results
     assert (first["status"], first["errorClass"], first["retryable"]) == ("FAILED", "TRANSIENT", True)
     assert second["status"] == "COMPLETED"
-    assert client.searches == 1                     # retrieval was not repeated
+    assert client.searches == 2   # one retrieval plan (d1: dimensions + tables), not repeated on retry
     assert "retrying" in client.stages()
 
 
@@ -295,7 +303,7 @@ def test_resumed_execution_starts_from_the_failed_runs_checkpoint():
 
     run(flow())
     assert [r["status"] for r in client.results] == ["FAILED", "COMPLETED"]
-    assert client.searches == 1
+    assert client.searches == 2   # one retrieval plan (d1: dimensions + tables), not repeated
 
 
 def test_result_not_accepted_in_time_stays_pending():

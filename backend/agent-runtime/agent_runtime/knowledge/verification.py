@@ -20,11 +20,11 @@ from pydantic import BaseModel, Field, ValidationError
 
 from agent_runtime.llm.fake import ENRICHERS
 from agent_runtime.llm.gateway import LLMGateway
+from agent_runtime.knowledge.numbers import numbers
 from agent_runtime.schemas.common import AgentOutput, FindingType, Strict
 
 VERDICTS = ("SUPPORTS", "PARTIAL", "CONTRADICTS", "NOT_ADDRESSED")
 UNCHECKED = "UNCHECKED"
-_NUMBER = re.compile(r"(?<![\w.])[-+]?\d+(?:[.,]\d+)*(?:\.\d+)?")
 
 JUDGE_RULES = """\
 You check research claims against quotes. For each item decide whether the quote, on its own, supports the
@@ -41,10 +41,6 @@ class Verdict(Strict):
 
 class EntailmentVerdicts(Strict):
     verdicts: list[Verdict]
-
-
-def numbers(text: str) -> set[str]:
-    return {n.replace(",", "") for n in _NUMBER.findall(text)}
 
 
 def numeric_ok(statement: str, quote: str) -> bool:

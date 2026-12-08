@@ -8,6 +8,7 @@ to ten minutes on network errors and 5xx; after that the worker leaves the strea
 import asyncio
 import random
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -117,11 +118,20 @@ class CoreClient:
                             chunk_types: list[str], limit: int, embedding: list[float] | None = None,
                             embedding_model: str | None = None) -> tuple[list[Passage], list[str]]:
         """knowledge_search tool: one query, optionally narrowed to documents of the execution and chunk types."""
-        body: dict[str, Any] = {"queries": [query], "limit": limit, "chunkTypes": chunk_types}
+        return await self.search_many(spec, grant, [query], document_ids, chunk_types, limit,
+                                      None if embedding is None else [embedding], embedding_model)
+
+    async def search_many(self, spec: ExecutionSpec, grant: str, queries: list[str], document_ids: list[str],
+                          chunk_types: list[str] | None, limit: int, embeddings: list[list[float]] | None = None,
+                          embedding_model: str | None = None) -> tuple[list[Passage], list[str]]:
+        """Up to 5 queries fused by the Core, optionally narrowed to documents of the execution and chunk types."""
+        body: dict[str, Any] = {"queries": queries[:5], "limit": limit}
+        if chunk_types:
+            body["chunkTypes"] = chunk_types
         if document_ids:
             body["documentIds"] = document_ids
-        if embedding is not None:
-            body |= {"embeddings": [embedding], "embeddingModel": embedding_model}
+        if embeddings is not None:
+            body |= {"embeddings": embeddings[:5], "embeddingModel": embedding_model}
         r = await self._send("POST", f"/internal/v1/executions/{spec.execution_id}/knowledge/search",
                              json=body, grant=grant)
         if r.status_code == 409:
@@ -130,6 +140,27 @@ class CoreClient:
         data = r.json()
         return ([Passage.model_validate(p) for p in data["passages"]],
                 [d["documentId"] for d in data.get("omittedDocuments", [])])
+
+    async def document_chunks(self, spec: ExecutionSpec, grant: str, document_id: str, page_from: int | None,
+                              page_to: int | None, chunk_types: list[str] | None) -> tuple[str, list[Passage]]:
+        """GET .../documents/{id}/chunks: one selected document's passages in reading order (pdf_reader,
+        pdf_table_extractor); a page range narrows it. The id comes from a tool call, so it must be a UUID."""
+        document_id = str(uuid.UUID(document_id))
+        params: dict[str, Any] = {}
+        if page_from is not None:
+            params["pageFrom"] = page_from
+        if page_to is not None:
+            params["pageTo"] = page_to
+        if chunk_types:
+            params["types"] = ",".join(chunk_types)
+        r = await self._send("GET", f"/internal/v1/executions/{spec.execution_id}/documents/{document_id}/chunks"
+                             + (("?" + "&".join(f"{k}={v}" for k, v in params.items())) if params else ""),
+                             grant=grant)
+        if r.status_code == 409:
+            raise Superseded(f"document read: attempt {spec.attempt_no} is no longer current")
+        self._check(r)
+        data = r.json()
+        return data.get("title") or "", [Passage.model_validate(p) for p in data["chunks"]]
 
     async def context(self, spec: ExecutionSpec, grant: str) -> dict:
         """GET .../context: project header, notes, approved findings and outputs, conversation (Ch.8.2)."""

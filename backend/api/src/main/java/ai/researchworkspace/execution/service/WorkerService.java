@@ -239,6 +239,51 @@ public class WorkerService {
     }
 
     static final Set<String> CHUNK_TYPES = Set.of("TEXT", "TABLE", "ABSTRACT", "CAPTION", "REFERENCE");
+    /** pdf_reader reads at most this many pages at once (Ch.16.2); a read returns at most MAX_CHUNKS chunks. */
+    public static final int MAX_PAGES = 10;
+    public static final int MAX_CHUNKS = 200;
+
+    /** A document's title and chunks for the runtime's document tools. */
+    public record DocumentRead(UUID documentId, String title, List<Passage> chunks) {}
+
+    /**
+     * {@code GET /internal/v1/executions/{id}/documents/{documentId}/chunks} (backs pdf_reader and
+     * pdf_table_extractor, gap of Ch.16.2): the document must belong to the grant's project, be in the execution's
+     * selection when it has one, and be readable; the attempt must be running. A page range is at most
+     * {@value #MAX_PAGES} pages.
+     */
+    @Transactional(readOnly = true)
+    public DocumentRead readDocument(String grantToken, UUID executionId, UUID documentId, Integer pageFrom,
+                                     Integer pageTo, List<String> chunkTypes) {
+        Grant g = grants.verifyExecution(grantToken, executionId);
+        Execution e = executions.find(executionId).orElseThrow(() -> ApiException.notFound("Execution not found"));
+        if (!e.projectId().equals(g.projectId())) {
+            throw new ApiException(403, ExecutionErrorCodes.GRANT_INVALID, "grant project mismatch");
+        }
+        requireRunning(executionId, g.attemptNo());
+        if ((pageFrom != null && pageFrom < 1) || (pageTo != null && pageTo < 1)
+                || (pageFrom != null && pageTo != null && (pageTo < pageFrom || pageTo - pageFrom >= MAX_PAGES))) {
+            throw ApiException.badRequest("pages must be ascending, from 1, and span at most " + MAX_PAGES);
+        }
+        List<String> types = chunkTypes == null || chunkTypes.isEmpty() ? List.copyOf(CHUNK_TYPES) : chunkTypes;
+        if (!CHUNK_TYPES.containsAll(types)) {
+            throw ApiException.badRequest("types must be a subset of " + CHUNK_TYPES);
+        }
+        Set<UUID> scope = documentScope(e.input());
+        if (scope != null && !scope.contains(documentId)) {
+            throw new ApiException(403, ExecutionErrorCodes.GRANT_INVALID,
+                    "the document is not among the execution's selected documents");
+        }
+        List<DocumentAvailability> unavailable = knowledge.unavailableDocuments(g.projectId(), List.of(documentId));
+        if (!unavailable.isEmpty()) {
+            throw new ApiException(404, ExecutionErrorCodes.DOCUMENT_NOT_READABLE,
+                    "The document cannot be read (" + unavailable.getFirst().status() + ")");
+        }
+        List<Passage> chunks = knowledge.documentChunks(g.projectId(), documentId, pageFrom, pageTo, types,
+                MAX_CHUNKS);
+        String title = chunks.isEmpty() ? null : chunks.getFirst().title();
+        return new DocumentRead(documentId, title, chunks);
+    }
 
     /** Documents named by the execution input ({@code document_ids} / {@code document_id}), or null for all. */
     static Set<UUID> documentScope(Map<String, Object> input) {
@@ -368,7 +413,8 @@ public class WorkerService {
         report.put("notes", r.validationNotes() == null ? List.of() : r.validationNotes());
         report.put("attemptNo", attemptNo);
         UUID outputId = executions.insertOutput(e.projectId(), e.id(), version.outputSchemaId(), output,
-                OutputRenderer.markdown(output), report);
+                OutputRenderer.markdown(output, knowledge.documentTitles(e.projectId(),
+                        OutputRenderer.documentIds(output))), report);
         executions.finishAttempt(e.id(), attemptNo, Attempt.Status.SUCCEEDED, null, null, null);
         if (e.cancelRequested()) {
             // Stored and viewable, but CANCELLED, so it cannot be approved for reuse (Ch.13.3).
