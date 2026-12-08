@@ -22,7 +22,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U12 | Research Discovery agent | DONE |
 | U13 | Literature Review agent | DONE |
 | U14 | Research Gap agent and handoffs | DONE |
-| U15 | Frontend foundation | TODO |
+| U15 | Frontend foundation | DONE |
 | U16 | Frontend workspace | TODO |
 | U17 | Frontend knowledge and results | TODO |
 | U18 | Agents: Question/Hypothesis and Methodology | TODO |
@@ -30,9 +30,10 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | TODO |
 | U21 | Hardening and production readiness | TODO |
 
-**Test suites (2026-12-08, Docker available):** Java 211 tests, 0 failures, 0 skipped
+**Test suites (2026-12-08, Docker available):** Java 212 tests, 0 failures, 0 skipped
 (`cd backend/api && mvn -B clean test`); Python 197 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept.
+`uv run lint-imports`: 3 contracts kept; web 14 unit tests (`cd frontend && npm test`) and 6 Playwright journeys
+(`npm run e2e`, needs the API and worker running).
 
 ## U00: Environment and repository bootstrap
 
@@ -964,6 +965,66 @@ scripts/publish-catalog.sh --activate
 
 **Next unit**: U15, Frontend foundation.
 
+## U15: Frontend foundation
+
+**Built** (blueprint Ch.21, Ch.20.1-20.4; NFR-12)
+- Public API contract (D68): the Core serves its OpenAPI 3.1 document at `/v3/api-docs` (springdoc, `/api/v1` routes
+  only, keys sorted, operation ids `controller_method`, session cookie and CSRF header as security schemes), committed
+  as `contracts/openapi/public.yaml`. `OpenApiContractTest` fails when the API and the committed file differ;
+  `scripts/export-openapi.sh` regenerates the file and the web client's types.
+- Web app in `frontend/` (Next.js 16.5, React 19.3, TypeScript, App Router with Cache Components, Tailwind CSS,
+  Radix primitives as the headless component library; D70), organised as Ch.21.5: `app/` routes only, `features/`
+  (auth, projects, agents, settings), `components/ui` and `components/shell`, `lib/api-client`, `lib/sse`.
+  - `lib/api-client`: types generated from the contract (`npm run api:generate`, `npm run api:check`), a typed
+    `openapi-fetch` client that adds the CSRF token to state-changing calls and turns problem details into an
+    `ApiError` (status, stable code, field errors, Retry-After); any 401 after sign-in clears the cache and returns
+    to sign-in (A85).
+  - `lib/sse/useExecutionEvents`: the Ch.21.7 hook (status into the query cache, stage, refetch on reconnect and at
+    the end, close at a terminal status), ready for the run screens of U16.
+  - Server data in TanStack Query with project-scoped keys, cleared on sign-in and sign-out; forms in React Hook
+    Form with zod schemas holding the API's limits; filters in the URL (Ch.21.6).
+  - Same-origin: the dev server proxies `/api/*` to the Core (`API_ORIGIN`), so the session cookie is first-party and
+    the SSE stream needs no CORS (D69).
+- Screens (Ch.21.2):
+  - 1 Authentication: `/login` (returns to the page that asked for it, same-site paths only), `/register` (then
+    signs in; D71), wrong credentials, taken email, field errors and rate limits shown in words.
+  - 2 Dashboard: projects, available agents and a first-use state (D73 lists what waits for U16/U17).
+  - 3 Projects: `/projects` (Active, Archived, All; paging) and `/projects/[id]` (counts, details with optimistic
+    concurrency through `If-Match`, read-only when archived or for viewers, owner actions archive, restore and
+    delete with the name typed). The project navigation lists every section of Ch.21.2; sections built in U16 and
+    U17 show a placeholder (D72).
+  - 12 Settings: name and the three known preferences.
+  - App shell (Ch.21.4): top bar with project switcher and account menu, skip link, landmarks.
+- Accessibility (NFR-12): labelled fields with described errors, errors announced (`role=alert`), state never by
+  colour alone, keyboard menus and dialogs; axe finds no serious or critical WCAG 2.2 A/AA issue on any screen
+  (A86).
+- `scripts/run-web.sh`, `scripts/export-openapi.sh`.
+
+**Tests**: Java 212 (was 211): the OpenAPI contract test. Web unit tests 14 (Vitest, jsdom): the API client (CSRF
+only on state-changing calls, problem details with field errors and Retry-After, 401 listeners, network failure,
+204), form helpers (open-redirect guard, field error placement), the SSE hook, sign-in (validation, wrong
+credentials, redirect and CSRF token) and the project overview (If-Match and a version conflict, read-only roles,
+delete confirmation). Playwright journeys 6 (Chromium, against the real API): sign-in redirect and return; register,
+first-use dashboard, sign out, wrong password, sign in, taken email; create, edit, reload, switch, archive, list
+archived, restore and delete a project; an unknown project; settings saved across reload; execution events
+streamed through the web app's proxy to COMPLETED. Each journey runs axe on its screens. Python 197 unchanged.
+
+**Verified live** (Compose stack, API, runtime and agent worker; `npm run e2e`): 6/6 journeys passed in 15 s; no
+warnings from the dev server's instant-navigation validation. `next build` succeeds (static shells, project routes
+partially prerendered).
+
+**Run and test**
+```bash
+source scripts/env.sh && scripts/dev-up.sh
+scripts/run-api.sh; scripts/run-runtime.sh; scripts/run-worker.sh
+scripts/run-web.sh                                   # http://localhost:3000
+(cd frontend && npm test && npm run lint && npm run typecheck && npm run api:check)
+(cd frontend && npx playwright install chromium && npm run e2e)
+scripts/export-openapi.sh                            # after changing a public route or DTO
+```
+
+**Next unit**: U16, Frontend workspace.
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -1034,6 +1095,12 @@ scripts/publish-catalog.sh --activate
 | D65 | U14 | Handoff list items also carry `sourceExecutionId`, `sourceAgentId`, `neededCapability`, `reasonIsAgentGenerated`, `status`, `targetExecutionId`, `createdAt`, `expiresAt`; filters `status` and `sourceExecutionId`, cursor paging | Ch.14.3 "shown as agent-generated", 14-day expiry and the results view need them |
 | D66 | U14 | A proposal is never mapped back to the agent that made it; among several agents the first by id is suggested | Blueprint does not say which agent to pick; deterministic and testable |
 | D67 | U14 | The Core checks that chunk ids cited in gaps (supporting and counter-evidence) belong to the project, like claim evidence | Same tenant rule as Ch.24.1 for every cited chunk |
+| D68 | U15 | The Core serves an OpenAPI 3.1 document (springdoc, public routes only) and the committed `contracts/openapi/public.yaml` is generated from it and checked by a test | Ch.21.5 generates the web client from the contract; generating the contract from the code keeps the two from drifting |
+| D69 | U15 | The web app proxies `/api/*` to the Core (Next.js rewrites in development; the reverse proxy in production, U21) | Same-origin cookie (SameSite=Lax), CSRF header and SSE without CORS (Ch.20.1, Ch.21.7) |
+| D70 | U15 | Tailwind CSS for styling and Radix primitives as the headless component library; `openapi-fetch` + `openapi-typescript` for the generated client | Ch.9 names "a headless component library" but none in particular; these are small and keep components accessible |
+| D71 | U15 | After registering, the web app signs in with the same credentials | Ch.20.3 register starts no session; asking for the password twice in a row adds nothing |
+| D72 | U15 | Project sections built in U16 and U17 (Ask, Agents, Conversations, Documents, Knowledge, Runs) are routed and show a "not available yet" page | The navigation and URLs of Ch.21.2 are fixed now; the screens follow in their units |
+| D73 | U15 | The dashboard has no request box, recent runs or items to review; the project screen has no members list; Settings has no usage | The request box needs a project and the Ask flow (U16); no Ch.20 route lists runs or review items across projects, project members or usage; added with the units that build those views or the routes (U16, U17, U21) |
 | D18 | U05 | Flyway V3 creates the `rw_runtime` role with its password from placeholders | Local setup in one step; production creates the role and password from a secret manager and V3 only finds it existing |
 
 ## Assumptions
@@ -1122,6 +1189,11 @@ scripts/publish-catalog.sh --activate
 | A81 | U14 | `run_external_search=false` removes `academic_search` and `citation_lookup` from the tools offered; `external_search_run` is true only when `academic_search` returned OK during the run. |
 | A82 | U14 | After the evidence check, a gap whose claim became UNVERIFIED (its quote contradicts it) becomes SPECULATIVE, and a SPECULATIVE gap's claim becomes HYPOTHESIS. |
 | A83 | U14 | Absolute wording is detected by an English pattern list ("nobody", "no one", "never been", "no prior work", "first to", "has not been studied", ...). |
+| A84 | U15 | springdoc does not mark record fields as required, so every response field in the generated types is optional; the UI treats a missing value as empty. |
+| A85 | U15 | The web app renders workspace pages while the session loads (their own queries fetch the data) and goes to `/login?next=...` when there is none; `next` must be a same-site path. A 401 after sign-in clears every cached query. |
+| A86 | U15 | Automated accessibility check: axe with the WCAG 2.0/2.1/2.2 A and AA tags, failing on serious or critical issues, on every screen of the journeys; the manual audit of NFR-12 belongs to U21. |
+| A87 | U15 | The Playwright setup clears the per-IP sign-in and registration counters on the local stack, since every request reaches the API from the dev server's address (trusted forwarded headers come with the proxy in U21, A8). |
+| A88 | U15 | The API description is public and on by default (`API_DOCS_ENABLED`); it carries no data. Whether production serves it is decided with the deployment (U21). |
 | A2 | U00 | Local storage bucket is created by `smoke-infra.sh`; from U09 the API creates it on start if missing. |
 
 ## Blueprint gaps to resolve in later units
@@ -1136,7 +1208,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 | Citation/DOI verification needs external calls but only Python may make them; no Core→runtime verify endpoint | Done in U12 (D54, D50) |
 | Mapping of claims → `research_findings.category` and Discovery output → `project_sources` unspecified | Claims: decided in U11 (D40); Discovery: done in U12 |
 | A handoff whose capability no enabled agent offers cannot be accepted with the Ch.20.8 body | Decided in U14 (D64) |
-| A merge proposal (`duplicate_of_id`) has no route to confirm or dismiss it (Ch.24.5 "the user confirms") | U15 (sources view) |
+| A merge proposal (`duplicate_of_id`) has no route to confirm or dismiss it (Ch.24.5 "the user confirms") | U17 (sources live in the Knowledge screen, Ch.21.2 #9) |
 | No tables for email-verification / password-reset tokens (Ch.25 requires them) | Deferred to U21 (A5) |
 | `execution_attempts`, `execution_events`, `tool_execution_logs`, `llm_usage` lack `project_id` | Decided in U01: keep (A3) |
 | Out-of-scope recommendation: empty list (Ch.8) vs 422 OUT_OF_SCOPE (Ch.20) | Decided in U08 (D26) |
@@ -1148,7 +1220,9 @@ Found during the first full read (details in the analysis of 2026-12-07):
 ## Known issues
 
 - Browsers upload straight to SeaweedFS (`S3_PUBLIC_ENDPOINT`), which needs a CORS rule for the web origin; it is
-  added with the frontend (U15). Scripts and tests are not affected.
+  added with the upload screen (U16), where a browser upload can be tested. Scripts and tests are not affected.
+- The web app's dev server reaches the API from one address, so all browsers share the per-IP sign-in and
+  registration limits locally (A87).
 
 - The parse sandbox only blocks network access through proxy and offline settings; a network namespace or a
   container without network comes with deployment hardening (U21).

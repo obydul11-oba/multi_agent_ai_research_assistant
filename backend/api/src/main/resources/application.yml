@@ -112,3 +112,13 @@ management:
       show-details: never
       probes:
         enabled: true
+
+# The public OpenAPI document (blueprint Ch.9 "OpenAPI document", Ch.28 contracts/openapi/public.yaml). Only the
+# /api/v1 routes; keys sorted so the committed copy diffs cleanly. Regenerate with scripts/export-openapi.sh.
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:true}
+  paths-to-match: /api/v1/**
+  writer-with-order-by-keys: true
+  writer-with-default-pretty-printer: true
+  default-produces-media-type: application/json

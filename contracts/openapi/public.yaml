@@ -1,0 +1,2622 @@
+openapi: 3.1.0
+info:
+  description: Blueprint Ch.20. Errors are RFC 9457 problem details with a stable
+    code.
+  title: Research Workspace public API
+  version: v1
+servers:
+- url: /
+security:
+- csrf: []
+  session: []
+paths:
+  /api/v1/agents:
+    get:
+      operationId: agent_list
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ItemsAgentSummary"
+          description: OK
+      tags:
+      - agent-controller
+  /api/v1/agents/{agentId}:
+    get:
+      operationId: agent_get
+      parameters:
+      - in: path
+        name: agentId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDetail"
+          description: OK
+      tags:
+      - agent-controller
+  /api/v1/agents/{agentId}/capabilities:
+    get:
+      operationId: agent_capabilities
+      parameters:
+      - in: path
+        name: agentId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Capabilities"
+          description: OK
+      tags:
+      - agent-controller
+  /api/v1/auth/login:
+    post:
+      operationId: auth_login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+          description: OK
+      tags:
+      - auth-controller
+  /api/v1/auth/logout:
+    post:
+      operationId: auth_logout
+      responses:
+        "200":
+          description: OK
+      tags:
+      - auth-controller
+  /api/v1/auth/me:
+    get:
+      operationId: auth_me
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+          description: OK
+      tags:
+      - auth-controller
+    patch:
+      operationId: auth_updateMe
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+          description: OK
+      tags:
+      - auth-controller
+  /api/v1/auth/register:
+    post:
+      operationId: auth_register
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterResponse"
+          description: OK
+      tags:
+      - auth-controller
+  /api/v1/conversations/{conversationId}:
+    get:
+      operationId: conversation_get
+      parameters:
+      - in: path
+        name: conversationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationResponse"
+          description: OK
+      tags:
+      - conversation-controller
+  /api/v1/conversations/{conversationId}/messages:
+    get:
+      operationId: conversation_messages
+      parameters:
+      - in: path
+        name: conversationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseMessageResponse"
+          description: OK
+      tags:
+      - conversation-controller
+    post:
+      operationId: conversation_post
+      parameters:
+      - in: path
+        name: conversationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostMessageRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Created"
+          description: OK
+      tags:
+      - conversation-controller
+  /api/v1/executions/{executionId}:
+    get:
+      operationId: execution_get
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionView"
+          description: OK
+      tags:
+      - execution-controller
+  /api/v1/executions/{executionId}/answer:
+    post:
+      operationId: execution_answer
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnswerRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+          description: OK
+      tags:
+      - execution-controller
+  /api/v1/executions/{executionId}/cancel:
+    post:
+      operationId: execution_cancel
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelResponse"
+          description: OK
+      tags:
+      - execution-controller
+  /api/v1/executions/{executionId}/events:
+    get:
+      operationId: executionEvents_events
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Last-Event-ID
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/SseEmitter"
+          description: OK
+      tags:
+      - execution-events-controller
+  /api/v1/executions/{executionId}/output/reuse:
+    post:
+      operationId: execution_reuse
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReuseRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReuseResponse"
+          description: OK
+      tags:
+      - execution-controller
+  /api/v1/executions/{executionId}/resume:
+    post:
+      operationId: execution_resume
+      parameters:
+      - in: path
+        name: executionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionAccepted"
+          description: OK
+      tags:
+      - execution-controller
+  /api/v1/projects:
+    get:
+      operationId: project_list
+      parameters:
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - ARCHIVED
+          - PENDING_DELETION
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseProjectResponse"
+          description: OK
+      tags:
+      - project-controller
+    post:
+      operationId: project_create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+          description: OK
+      tags:
+      - project-controller
+  /api/v1/projects/{projectId}:
+    delete:
+      operationId: project_delete
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteProjectRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeletionResponse"
+          description: OK
+      tags:
+      - project-controller
+    get:
+      operationId: project_get
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+          description: OK
+      tags:
+      - project-controller
+    patch:
+      operationId: project_update
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: If-Match
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectResponse"
+          description: OK
+      tags:
+      - project-controller
+  /api/v1/projects/{projectId}/archive:
+    post:
+      operationId: project_archive
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+          description: OK
+      tags:
+      - project-controller
+  /api/v1/projects/{projectId}/conversations:
+    get:
+      operationId: conversation_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseConversationResponse"
+          description: OK
+      tags:
+      - conversation-controller
+    post:
+      operationId: conversation_create
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConversationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConversationResponse"
+          description: OK
+      tags:
+      - conversation-controller
+  /api/v1/projects/{projectId}/documents:
+    get:
+      operationId: document_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListResponse"
+          description: OK
+      tags:
+      - document-controller
+    post:
+      operationId: document_register
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterResponse"
+          description: OK
+      tags:
+      - document-controller
+  /api/v1/projects/{projectId}/documents/{documentId}:
+    delete:
+      operationId: document_delete
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeletionResponse"
+          description: OK
+      tags:
+      - document-controller
+  /api/v1/projects/{projectId}/documents/{documentId}/complete:
+    post:
+      operationId: document_complete
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompleteResponse"
+          description: OK
+      tags:
+      - document-controller
+  /api/v1/projects/{projectId}/documents/{documentId}/content:
+    get:
+      operationId: document_content
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: version
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContentResponse"
+          description: OK
+      tags:
+      - document-controller
+  /api/v1/projects/{projectId}/documents/{documentId}/status:
+    get:
+      operationId: document_status
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+          description: OK
+      tags:
+      - document-controller
+  /api/v1/projects/{projectId}/documents/{documentId}/versions:
+    post:
+      operationId: document_registerVersion
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: documentId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionResponse"
+          description: OK
+      tags:
+      - document-controller
+  /api/v1/projects/{projectId}/executions:
+    get:
+      operationId: execution_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: agentId
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseExecutionSummary"
+          description: OK
+      tags:
+      - execution-controller
+    post:
+      operationId: execution_start
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartExecutionRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionAccepted"
+          description: OK
+      tags:
+      - execution-controller
+  /api/v1/projects/{projectId}/findings:
+    get:
+      operationId: finding_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: reviewStatus
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: type
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: stale
+        required: false
+        schema:
+          type: boolean
+      - in: query
+        name: executionId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseFindingView"
+          description: OK
+      tags:
+      - finding-controller
+  /api/v1/projects/{projectId}/findings/bulk-approve:
+    post:
+      operationId: finding_bulkApprove
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkApproveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkApproveResponse"
+          description: OK
+      tags:
+      - finding-controller
+  /api/v1/projects/{projectId}/findings/{findingId}:
+    get:
+      operationId: finding_get
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: findingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingDetailView"
+          description: OK
+      tags:
+      - finding-controller
+  /api/v1/projects/{projectId}/findings/{findingId}/approve:
+    post:
+      operationId: finding_approve
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: findingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewResponse"
+          description: OK
+      tags:
+      - finding-controller
+  /api/v1/projects/{projectId}/findings/{findingId}/reject:
+    post:
+      operationId: finding_reject
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: findingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RejectRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewResponse"
+          description: OK
+      tags:
+      - finding-controller
+  /api/v1/projects/{projectId}/findings/{findingId}/revise:
+    post:
+      operationId: finding_revise
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: findingId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviseRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingView"
+          description: OK
+      tags:
+      - finding-controller
+  /api/v1/projects/{projectId}/handoffs:
+    get:
+      operationId: handoff_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: sourceExecutionId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseHandoffView"
+          description: OK
+      tags:
+      - handoff-controller
+  /api/v1/projects/{projectId}/handoffs/{handoffId}/accept:
+    post:
+      operationId: handoff_accept
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: handoffId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExecutionAccepted"
+          description: OK
+      tags:
+      - handoff-controller
+  /api/v1/projects/{projectId}/handoffs/{handoffId}/decline:
+    post:
+      operationId: handoff_decline
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: handoffId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - handoff-controller
+  /api/v1/projects/{projectId}/knowledge/search:
+    post:
+      operationId: knowledgeSearch_search
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+          description: OK
+      tags:
+      - knowledge-search-controller
+  /api/v1/projects/{projectId}/notes:
+    get:
+      operationId: note_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseNoteResponse"
+          description: OK
+      tags:
+      - note-controller
+    post:
+      operationId: note_create
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateNoteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteResponse"
+          description: OK
+      tags:
+      - note-controller
+  /api/v1/projects/{projectId}/notes/{noteId}:
+    delete:
+      operationId: note_delete
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: noteId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - note-controller
+    get:
+      operationId: note_get
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: noteId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteResponse"
+          description: OK
+      tags:
+      - note-controller
+    patch:
+      operationId: note_update
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: noteId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNoteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteResponse"
+          description: OK
+      tags:
+      - note-controller
+  /api/v1/projects/{projectId}/recommendations:
+    post:
+      operationId: recommendation_create
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRecommendationRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendationResponse"
+          description: OK
+      tags:
+      - recommendation-controller
+  /api/v1/projects/{projectId}/recommendations/{requestId}:
+    get:
+      operationId: recommendation_get
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendationResponse"
+          description: OK
+      tags:
+      - recommendation-controller
+  /api/v1/projects/{projectId}/recommendations/{requestId}/items/{recommendationId}/dismiss:
+    post:
+      operationId: recommendation_dismiss
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: recommendationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: OK
+      tags:
+      - recommendation-controller
+  /api/v1/projects/{projectId}/sources:
+    get:
+      operationId: source_list
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: inclusion
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: verificationStatus
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          type: integer
+          format: int32
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageResponseSourceView"
+          description: OK
+      tags:
+      - source-controller
+  /api/v1/projects/{projectId}/sources/{sourceId}:
+    get:
+      operationId: source_get
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: sourceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceView"
+          description: OK
+      tags:
+      - source-controller
+    patch:
+      operationId: source_patch
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: sourceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SourcePatch"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceView"
+          description: OK
+      tags:
+      - source-controller
+  /api/v1/projects/{projectId}/unarchive:
+    post:
+      operationId: project_unarchive
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+          description: OK
+      tags:
+      - project-controller
+components:
+  schemas:
+    AcceptRequest:
+      type: object
+      properties:
+        agentId:
+          type: string
+          maxLength: 100
+          minLength: 0
+        conversationId:
+          type: string
+          format: uuid
+        input:
+          type: object
+          additionalProperties: {}
+      required:
+      - conversationId
+    AgentDetail:
+      type: object
+      properties:
+        agentId:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+        description:
+          type: string
+        inputSchema:
+          type: object
+          additionalProperties: {}
+        name:
+          type: string
+        outputSchemaId:
+          type: string
+        prerequisites:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+        taskTypes:
+          type: array
+          items:
+            type: string
+        tools:
+          type: array
+          items:
+            type: string
+        version:
+          type: string
+    AgentSummary:
+      type: object
+      properties:
+        agentId:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+        description:
+          type: string
+        name:
+          type: string
+        version:
+          type: string
+    AnswerRequest:
+      type: object
+      properties:
+        answer:
+          type: string
+          maxLength: 4000
+          minLength: 0
+      required:
+      - answer
+    ApproveRequest:
+      type: object
+      properties:
+        acknowledgeUnverified:
+          type: boolean
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    Attachment:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+      required:
+      - documentId
+    BulkApproveRequest:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BulkItem"
+          maxItems: 50
+          minItems: 1
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+      required:
+      - items
+    BulkApproveResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReviewResponse"
+    BulkItem:
+      type: object
+      properties:
+        findingId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          format: int64
+    CancelResponse:
+      type: object
+      properties:
+        cancelRequested:
+          type: boolean
+        executionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+    Capabilities:
+      type: object
+      properties:
+        agentId:
+          type: string
+        capabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+    Capability:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+    CompleteResponse:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        versionNo:
+          type: integer
+          format: int32
+    ContentResponse:
+      type: object
+      properties:
+        expiresInSeconds:
+          type: integer
+          format: int64
+        url:
+          type: string
+    ConversationResponse:
+      type: object
+      properties:
+        agentId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        id:
+          type: string
+          format: uuid
+        messageCount:
+          type: integer
+          format: int64
+        summary:
+          type: string
+        title:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    CreateConversationRequest:
+      type: object
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        title:
+          type: string
+          maxLength: 200
+          minLength: 0
+      required:
+      - agentId
+      - title
+    CreateNoteRequest:
+      type: object
+      properties:
+        body:
+          type: string
+          maxLength: 20000
+          minLength: 0
+        messageRefId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 200
+          minLength: 0
+        visibleToAgents:
+          type: boolean
+      required:
+      - body
+      - title
+    CreateProjectRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 10000
+          minLength: 0
+        name:
+          type: string
+          maxLength: 200
+          minLength: 0
+        researchDomain:
+          type: string
+          maxLength: 200
+          minLength: 0
+        researchTopic:
+          type: string
+          maxLength: 2000
+          minLength: 0
+      required:
+      - name
+    CreateRecommendationRequest:
+      type: object
+      properties:
+        requestText:
+          type: string
+          maxLength: 4000
+          minLength: 10
+      required:
+      - requestText
+    Created:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+    DeleteProjectRequest:
+      type: object
+      properties:
+        confirmName:
+          type: string
+      required:
+      - confirmName
+    DeletionResponse:
+      type: object
+      properties:
+        purgeAfter:
+          type: string
+          format: date-time
+        status:
+          type: string
+    DocumentView:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        documentId:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        pageCount:
+          type: integer
+          format: int32
+        sizeBytes:
+          type: integer
+          format: int64
+        status:
+          type: string
+        versionNo:
+          type: integer
+          format: int32
+    ErrorView:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    EvidenceView:
+      type: object
+      properties:
+        authors:
+          type: array
+          items:
+            type: string
+        chunkId:
+          type: string
+          format: uuid
+        current:
+          type: boolean
+        documentId:
+          type: string
+          format: uuid
+        doi:
+          type: string
+        evidenceId:
+          type: string
+          format: uuid
+        page:
+          type: integer
+          format: int32
+        quote:
+          type: string
+        quoteLocated:
+          type: boolean
+        quoteSha256:
+          type: string
+        relation:
+          type: string
+        section:
+          type: string
+        sourceId:
+          type: string
+          format: uuid
+        supportVerdict:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+        verificationStatus:
+          type: string
+        versionNo:
+          type: integer
+          format: int32
+        year:
+          type: integer
+          format: int32
+    ExecutionAccepted:
+      type: object
+      properties:
+        eventsUrl:
+          type: string
+        executionId:
+          type: string
+          format: uuid
+        resumedFromId:
+          type: string
+          format: uuid
+        status:
+          type: string
+    ExecutionSummary:
+      type: object
+      properties:
+        agentId:
+          type: string
+        conversationId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        executionId:
+          type: string
+          format: uuid
+        finishedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+    ExecutionView:
+      type: object
+      properties:
+        agentId:
+          type: string
+        attemptCount:
+          type: integer
+          format: int32
+        cancelRequested:
+          type: boolean
+        conversationId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        error:
+          $ref: "#/components/schemas/ErrorView"
+        executionId:
+          type: string
+          format: uuid
+        finishedAt:
+          type: string
+          format: date-time
+        output:
+          $ref: "#/components/schemas/OutputView"
+        pendingQuestion:
+          type: object
+          additionalProperties: {}
+        projectId:
+          type: string
+          format: uuid
+        resumedFromId:
+          type: string
+          format: uuid
+        startedAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+    FindingDetailView:
+      type: object
+      properties:
+        category:
+          type: string
+        contradiction:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        downgradeReason:
+          type: string
+        evidence:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvidenceView"
+        executionId:
+          type: string
+          format: uuid
+        findingId:
+          type: string
+          format: uuid
+        findingType:
+          type: string
+        proposedType:
+          type: string
+        reviewNote:
+          type: string
+        reviewStatus:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+        reviewedBy:
+          type: string
+          format: uuid
+        stale:
+          type: boolean
+        statement:
+          type: string
+        supersedesId:
+          type: string
+          format: uuid
+        unverifiedAcknowledged:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+    FindingView:
+      type: object
+      properties:
+        category:
+          type: string
+        contradiction:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          format: uuid
+        executionId:
+          type: string
+          format: uuid
+        findingId:
+          type: string
+          format: uuid
+        findingType:
+          type: string
+        reviewNote:
+          type: string
+        reviewStatus:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+        reviewedBy:
+          type: string
+          format: uuid
+        stale:
+          type: boolean
+        statement:
+          type: string
+        supersedesId:
+          type: string
+          format: uuid
+        unverifiedAcknowledged:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+    HandoffView:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        handoffId:
+          type: string
+          format: uuid
+        neededCapability:
+          type: string
+        proposedInput:
+          type: object
+          additionalProperties: {}
+        reason:
+          type: string
+        reasonIsAgentGenerated:
+          type: boolean
+        sourceAgentId:
+          type: string
+        sourceExecutionId:
+          type: string
+          format: uuid
+        status:
+          type: string
+        suggestedAgentId:
+          type: string
+        targetExecutionId:
+          type: string
+          format: uuid
+    ItemsAgentSummary:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentSummary"
+    ListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentView"
+        nextCursor:
+          type: string
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 254
+          minLength: 0
+        password:
+          type: string
+          maxLength: 128
+          minLength: 0
+      required:
+      - email
+      - password
+    LoginResponse:
+      type: object
+      properties:
+        csrfToken:
+          type: string
+        displayName:
+          type: string
+        id:
+          type: string
+          format: uuid
+    MeResponse:
+      type: object
+      properties:
+        csrfToken:
+          type: string
+        displayName:
+          type: string
+        email:
+          type: string
+        id:
+          type: string
+          format: uuid
+        platformRole:
+          type: string
+        preferences:
+          type: object
+          additionalProperties: {}
+    MessageResponse:
+      type: object
+      properties:
+        attachments:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+        authorType:
+          type: string
+        content:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        executionId:
+          type: string
+          format: uuid
+        id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+    NoteResponse:
+      type: object
+      properties:
+        authorId:
+          type: string
+          format: uuid
+        body:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        messageRefId:
+          type: string
+          format: uuid
+        noteId:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+        visibleToAgents:
+          type: boolean
+    OutputView:
+      type: object
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        outputId:
+          type: string
+          format: uuid
+        payload:
+          type: object
+          additionalProperties: {}
+        renderedMarkdown:
+          type: string
+        reuseStatus:
+          type: string
+        schemaId:
+          type: string
+        validationReport:
+          type: object
+          additionalProperties: {}
+    PageResponseConversationResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConversationResponse"
+        nextCursor:
+          type: string
+    PageResponseExecutionSummary:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExecutionSummary"
+        nextCursor:
+          type: string
+    PageResponseFindingView:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/FindingView"
+        nextCursor:
+          type: string
+    PageResponseHandoffView:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/HandoffView"
+        nextCursor:
+          type: string
+    PageResponseMessageResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MessageResponse"
+        nextCursor:
+          type: string
+    PageResponseNoteResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NoteResponse"
+        nextCursor:
+          type: string
+    PageResponseProjectResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectResponse"
+        nextCursor:
+          type: string
+    PageResponseSourceView:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceView"
+        nextCursor:
+          type: string
+    PostMessageRequest:
+      type: object
+      properties:
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attachment"
+          maxItems: 30
+          minItems: 0
+        content:
+          type: string
+          maxLength: 10000
+          minLength: 0
+      required:
+      - content
+    ProjectCounts:
+      type: object
+      properties:
+        approvedFindings:
+          type: integer
+          format: int64
+        documents:
+          type: integer
+          format: int64
+        notes:
+          type: integer
+          format: int64
+        sources:
+          type: integer
+          format: int64
+    ProjectResponse:
+      type: object
+      properties:
+        counts:
+          $ref: "#/components/schemas/ProjectCounts"
+        createdAt:
+          type: string
+          format: date-time
+        description:
+          type: string
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        researchDomain:
+          type: string
+        researchTopic:
+          type: string
+        role:
+          type: string
+        status:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          format: int64
+    RecommendationResponse:
+      type: object
+      properties:
+        ambiguities:
+          type: array
+          items:
+            type: string
+        analyzerMode:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        intent:
+          type: object
+          additionalProperties: {}
+        intentSummary:
+          type: string
+        recommendations:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecommendationView"
+        requestId:
+          type: string
+          format: uuid
+        requestText:
+          type: string
+        scoringVersion:
+          type: string
+        suggestedOrder:
+          type: array
+          items:
+            type: string
+    RecommendationView:
+      type: object
+      properties:
+        agentId:
+          type: string
+        agentVersion:
+          type: string
+        components:
+          type: object
+          additionalProperties: {}
+        matchBand:
+          type: string
+        missingPrerequisites:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+        rank:
+          type: integer
+          format: int32
+        reason:
+          type: string
+        recommendationId:
+          type: string
+          format: uuid
+        userDecision:
+          type: string
+    RegisterRequest:
+      type: object
+      properties:
+        displayName:
+          type: string
+          maxLength: 100
+          minLength: 0
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          minLength: 0
+        password:
+          type: string
+          maxLength: 128
+          minLength: 12
+      required:
+      - displayName
+      - email
+      - password
+    RegisterResponse:
+      type: object
+      properties:
+        documentId:
+          type: string
+          format: uuid
+        upload:
+          $ref: "#/components/schemas/UploadView"
+        versionNo:
+          type: integer
+          format: int32
+    RejectRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        version:
+          type: integer
+          format: int64
+      required:
+      - version
+    ReuseRequest:
+      type: object
+      properties:
+        decision:
+          type: string
+          minLength: 1
+      required:
+      - decision
+    ReuseResponse:
+      type: object
+      properties:
+        reuseStatus:
+          type: string
+    ReviewResponse:
+      type: object
+      properties:
+        findingId:
+          type: string
+          format: uuid
+        reviewStatus:
+          type: string
+        version:
+          type: integer
+          format: int64
+    ReviseRequest:
+      type: object
+      properties:
+        category:
+          type: string
+          maxLength: 100
+          minLength: 0
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 0
+        statement:
+          type: string
+          maxLength: 4000
+          minLength: 5
+        version:
+          type: integer
+          format: int64
+      required:
+      - statement
+      - version
+    SearchItem:
+      type: object
+      properties:
+        chunkId:
+          type: string
+          format: uuid
+        documentId:
+          type: string
+          format: uuid
+        findingId:
+          type: string
+          format: uuid
+        findingType:
+          type: string
+        noteId:
+          type: string
+          format: uuid
+        pageStart:
+          type: integer
+          format: int32
+        reviewStatus:
+          type: string
+        score:
+          type: number
+          format: double
+        section:
+          type: string
+        snippet:
+          type: string
+        stale:
+          type: boolean
+        title:
+          type: string
+        type:
+          type: string
+    SearchRequest:
+      type: object
+      properties:
+        limit:
+          type: integer
+          format: int32
+        query:
+          type: string
+          maxLength: 500
+          minLength: 2
+        types:
+          type: array
+          items:
+            type: string
+      required:
+      - query
+    SearchResponse:
+      type: object
+      properties:
+        degraded:
+          type: boolean
+        embeddingModel:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchItem"
+    SourcePatch:
+      type: object
+      properties:
+        inclusion:
+          type: string
+      required:
+      - inclusion
+    SourceView:
+      type: object
+      properties:
+        abstractText:
+          type: string
+        accessStatus:
+          type: string
+        authors:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        doi:
+          type: string
+        duplicateOfId:
+          type: string
+          format: uuid
+        inclusion:
+          type: string
+        origin:
+          type: string
+        relevanceReason:
+          type: string
+        sourceId:
+          type: string
+          format: uuid
+        sourceType:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+        venue:
+          type: string
+        verificationStatus:
+          type: string
+        year:
+          type: integer
+          format: int32
+    SseEmitter:
+      type: object
+      properties:
+        timeout:
+          type: integer
+          format: int64
+    StartExecutionRequest:
+      type: object
+      properties:
+        agentId:
+          type: string
+          minLength: 1
+        conversationId:
+          type: string
+          format: uuid
+        input:
+          type: object
+          additionalProperties: {}
+        recommendationId:
+          type: string
+          format: uuid
+      required:
+      - agentId
+      - conversationId
+      - input
+    StatusResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+    UpdateMeRequest:
+      type: object
+      properties:
+        displayName:
+          type: string
+          maxLength: 100
+          minLength: 1
+        preferences:
+          type: object
+          additionalProperties: {}
+    UpdateNoteRequest:
+      type: object
+      properties:
+        body:
+          type: string
+          maxLength: 20000
+          minLength: 0
+        title:
+          type: string
+          maxLength: 200
+          minLength: 1
+        visibleToAgents:
+          type: boolean
+    UpdateProjectRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 10000
+          minLength: 0
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+        researchDomain:
+          type: string
+          maxLength: 200
+          minLength: 0
+        researchTopic:
+          type: string
+          maxLength: 2000
+          minLength: 0
+    UploadRequest:
+      type: object
+      properties:
+        filename:
+          type: string
+        mimeType:
+          type: string
+        sha256:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+    UploadView:
+      type: object
+      properties:
+        expiresInSeconds:
+          type: integer
+          format: int64
+        method:
+          type: string
+        url:
+          type: string
+    VersionResponse:
+      type: object
+      properties:
+        upload:
+          $ref: "#/components/schemas/UploadView"
+        versionNo:
+          type: integer
+          format: int32
+  securitySchemes:
+    csrf:
+      in: header
+      name: X-CSRF-Token
+      type: apiKey
+    session:
+      in: cookie
+      name: rw_session
+      type: apiKey

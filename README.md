@@ -110,6 +110,12 @@ approves findings, runs Research Gap (evidence-backed and speculative gaps with 
 proposal to search for papers: the Core maps it to Research Discovery, keeps only valid input fields and starts it
 through the normal path. Proposals are listed at `GET /api/v1/projects/{id}/handoffs` and expire after 14 days.
 
+Open the web app: with the API running, `scripts/run-web.sh` serves it at http://localhost:3000 (sign in, projects,
+settings; it proxies `/api/*` to the API). Tests: `(cd frontend && npm test)` for unit tests and, with the API and
+`scripts/run-worker.sh` running, `(cd frontend && npx playwright install chromium && npm run e2e)` for the browser
+journeys. After changing a public route, `scripts/export-openapi.sh` refreshes `contracts/openapi/public.yaml` and the
+web client's types.
+
 Start the Python agent runtime (internal only, port 8000):
 
 ```bash
