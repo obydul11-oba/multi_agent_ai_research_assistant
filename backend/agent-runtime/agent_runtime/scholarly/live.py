@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 import httpx
 
+from agent_runtime.resilience import CircuitOpen, breaker, get_with_retry
+
 from agent_runtime.scholarly.base import (Limiter, MemoryLimiter, ScholarlyUnavailable, TtlCache, Work,
                                           normalise_doi)
 
@@ -99,7 +101,10 @@ class LiveScholarly:
         """JSON body, None on 404; ScholarlyUnavailable on anything that does not tell us the answer."""
         await self.limiter.acquire(limit_key, per_second)
         try:
-            r = await self.http.get(url, params=params)
+            # Ch.26.2: two retries with jitter on 429/5xx; a provider that keeps failing opens its circuit.
+            r = await get_with_retry(self.http, url, params=params, circuit=breaker(f"scholarly:{limit_key}"))
+        except CircuitOpen as e:
+            raise ScholarlyUnavailable(str(e)) from e
         except httpx.HTTPError as e:
             raise ScholarlyUnavailable(f"{limit_key}: {type(e).__name__}") from e
         if r.status_code == 404:

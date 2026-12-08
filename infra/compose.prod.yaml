@@ -1,0 +1,235 @@
+# Production-like stack (blueprint Ch.30.1-30.3): every process in a container, Caddy the only public entry.
+#   docker compose --env-file .env.production -f infra/compose.prod.yaml up -d --build
+#   docker compose --env-file .env.production -f infra/compose.prod.yaml --profile local up -d   # + Mailpit
+# Networks (D101):
+#   edge      proxy <-> web, api
+#   internal  no route to the internet: data stores, api, runtime, workers. The ingestion worker (which parses
+#             untrusted PDFs) is ONLY here, so neither it nor its parse sandbox can reach the internet.
+#   egress    outbound internet for processes that call providers: api (SMTP), runtime-api and agent-worker (LLM,
+#             scholarly and dataset sources).
+#   storage-public  only object storage: its published port for presigned browser uploads and downloads.
+# Secrets are files (Docker secrets, Ch.25.1), read by infra/docker/secrets-entrypoint.sh; pin image digests in a
+# real deployment. Sizing hypotheses: Ch.30.6.
+name: ${COMPOSE_PROJECT_NAME:-rwprod}
+
+x-runtime-env: &runtime-env
+  LOG_FORMAT: json
+  CORE_API_URL: http://api:8080
+  REDIS_URL: redis://redis:6379/0
+  RUNTIME_DATABASE_URL_FILE: /run/secrets/runtime_database_url
+  AGENT_RUNTIME_PRIVATE_KEY_FILE: /run/secrets/agent_runtime_key
+  CORE_API_PUBLIC_KEY_FILE: /run/secrets/core_api_pub
+  LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+  LLM_MODEL_FAST: ${LLM_MODEL_FAST:-claude-haiku-5-5}
+  LLM_MODEL_REASONING: ${LLM_MODEL_REASONING:-claude-opus-5-5}
+  ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
+  EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fake}
+  SCHOLARLY_PROVIDER: ${SCHOLARLY_PROVIDER:-fake}
+  DATASET_PROVIDER: ${DATASET_PROVIDER:-fake}
+  CROSSREF_MAILTO: ${CROSSREF_MAILTO:-}
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes: [pg:/var/lib/postgresql]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.12.1
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis:/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  storage:
+    image: chrislusf/seaweedfs:4.56
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+    secrets: [s3_secret_key]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        printf '{"identities":[{"name":"rw","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$$S3_ACCESS_KEY" "$$(cat /run/secrets/s3_secret_key)" > /tmp/s3.json &&
+        exec /usr/bin/weed server -dir=/data -ip=storage -ip.bind=0.0.0.0
+        -master.volumeSizeLimitMB=1024 -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    # Browsers upload and download with presigned URLs (Ch.30.1): publish S3 on its own host name in production
+    # (a second Caddy site or the provider's object store); locally on 127.0.0.1.
+    ports: ["127.0.0.1:${S3_PORT:-8333}:8333"]
+    volumes: [storage:/data]
+    # Docker publishes no port of a container that is only on an internal network: storage-public carries the
+    # published port and nothing else joins it.
+    networks: [internal, storage-public]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    image: ${IMAGE_PREFIX:-rw}-api:${IMAGE_TAG:-dev}
+    build: {context: .., dockerfile: infra/docker/api.Dockerfile}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      storage: {condition: service_healthy}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      RUNTIME_DB_PASSWORD_FILE: /run/secrets/runtime_db_password
+      REDIS_HOST: redis
+      RUNTIME_URL: http://runtime-api:8000
+      S3_ENDPOINT: http://storage:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+      S3_BUCKET: ${S3_BUCKET:-research-workspace}
+      S3_CORS_ORIGINS: ${WEB_BASE_URL}
+      WEB_BASE_URL: ${WEB_BASE_URL}
+      RW_CORE_API_PRIVATE_KEY_FILE: /run/secrets/core_api_key
+      RW_CORE_API_PUBLIC_KEY_FILE: /run/secrets/core_api_pub
+      RW_AGENT_RUNTIME_PUBLIC_KEY_FILE: /run/secrets/agent_runtime_pub
+      RW_CI_PUBLISHER_PUBLIC_KEY_FILE: /run/secrets/ci_publisher_pub
+      MAIL_PROVIDER: smtp
+      MAIL_FROM: ${MAIL_FROM}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      RW_REQUIRE_EMAIL_VERIFICATION: ${RW_REQUIRE_EMAIL_VERIFICATION:-true}
+    secrets: [postgres_password, runtime_db_password, s3_secret_key, core_api_key, core_api_pub, agent_runtime_pub,
+              ci_publisher_pub, smtp_password]
+    networks: [edge, internal, egress]
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  runtime-api:
+    image: ${IMAGE_PREFIX:-rw}-runtime:${IMAGE_TAG:-dev}
+    build: {context: .., dockerfile: infra/docker/runtime.Dockerfile}
+    environment: *runtime-env
+    secrets: [runtime_database_url, agent_runtime_key, core_api_pub, anthropic_api_key]
+    networks: [internal, egress]
+    healthcheck:
+      test: ["CMD", "python", "-m", "agent_runtime.healthcheck", "api"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+    restart: unless-stopped
+
+  agent-worker:
+    image: ${IMAGE_PREFIX:-rw}-runtime:${IMAGE_TAG:-dev}
+    command: ["python", "-m", "agent_runtime.orchestrator.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+    environment: *runtime-env
+    secrets: [runtime_database_url, agent_runtime_key, core_api_pub, anthropic_api_key]
+    networks: [internal, egress]
+    healthcheck:
+      test: ["CMD", "python", "-m", "agent_runtime.healthcheck", "worker"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+    # Ch.30.4 "drain workers before replacement": SIGTERM stops claiming; runs get 30 s to finish.
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  ingestion-worker:
+    image: ${IMAGE_PREFIX:-rw}-runtime:${IMAGE_TAG:-dev}
+    command: ["python", "-m", "agent_runtime.ingestion.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      <<: *runtime-env
+      RUNTIME_URL: http://runtime-api:8000
+      PARSE_NETWORK_ISOLATION: auto
+      PARSER_MEMORY_MB: ${PARSER_MEMORY_MB:-4096}
+    secrets: [runtime_database_url, agent_runtime_key, core_api_pub, anthropic_api_key]
+    networks: [internal]          # no egress: untrusted PDFs are parsed here (Ch.25.1, D101)
+    healthcheck:
+      test: ["CMD", "python", "-m", "agent_runtime.healthcheck", "ingestion"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+  web:
+    image: ${IMAGE_PREFIX:-rw}-web:${IMAGE_TAG:-dev}
+    build: {context: .., dockerfile: infra/docker/web.Dockerfile}
+    networks: [edge]
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2.10
+    depends_on: [web, api]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      S3_PUBLIC_ORIGIN: ${S3_PUBLIC_ENDPOINT}
+    ports: ["${PROXY_HTTP_PORT:-80}:80", "${PROXY_HTTPS_PORT:-443}:443"]
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [edge]
+    restart: unless-stopped
+
+  mailpit:
+    # Local runs only (--profile local): catches the verification and reset emails; UI on 127.0.0.1:8025.
+    profiles: [local]
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:8025:8025"]
+    networks: [egress]
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [internal]
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+  egress: {}
+  storage-public: {}
+
+volumes:
+  pg: {}
+  redis: {}
+  storage: {}
+  caddy-data: {}
+
+secrets:
+  postgres_password: {file: "${SECRETS_DIR:-../.secrets/prod}/postgres_password"}
+  runtime_db_password: {file: "${SECRETS_DIR:-../.secrets/prod}/runtime_db_password"}
+  runtime_database_url: {file: "${SECRETS_DIR:-../.secrets/prod}/runtime_database_url"}
+  s3_secret_key: {file: "${SECRETS_DIR:-../.secrets/prod}/s3_secret_key"}
+  smtp_password: {file: "${SECRETS_DIR:-../.secrets/prod}/smtp_password"}
+  anthropic_api_key: {file: "${SECRETS_DIR:-../.secrets/prod}/anthropic_api_key"}
+  core_api_key: {file: "${SECRETS_DIR:-../.secrets/prod}/core-api.key.pem"}
+  core_api_pub: {file: "${SECRETS_DIR:-../.secrets/prod}/core-api.pub.pem"}
+  agent_runtime_key: {file: "${SECRETS_DIR:-../.secrets/prod}/agent-runtime.key.pem"}
+  agent_runtime_pub: {file: "${SECRETS_DIR:-../.secrets/prod}/agent-runtime.pub.pem"}
+  ci_publisher_pub: {file: "${SECRETS_DIR:-../.secrets/prod}/ci-publisher.pub.pem"}

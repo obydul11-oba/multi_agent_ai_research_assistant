@@ -5,6 +5,8 @@ rw:
     limits:
       register-per-ip: 100000
       login-per-ip: 100000
+    email:
+      requests-per-ip: 100000
   internal:
     auth:
       issuers:
@@ -36,4 +38,6 @@ rw:
     # Tests drive the relay and sweeper by hand.
     scheduling-enabled: false
   documents:
+    scheduling-enabled: false
+  maintenance:
     scheduling-enabled: false

@@ -27,6 +27,13 @@ public class TestcontainersConfig {
         return new GenericContainer<>("redis:8.12.1").withExposedPorts(6379);
     }
 
+    /** Account emails are recorded, not sent (U21). */
+    @Bean
+    @org.springframework.context.annotation.Primary
+    ai.researchworkspace.testsupport.RecordingMailer recordingMailer() {
+        return new ai.researchworkspace.testsupport.RecordingMailer();
+    }
+
     @Bean
     DynamicPropertyRegistrar fakeRuntime() {
         return registry -> registry.add("rw.runtime.base-url", FakeRuntime::url);

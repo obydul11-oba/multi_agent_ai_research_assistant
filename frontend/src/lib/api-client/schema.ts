@@ -100,6 +100,38 @@ export interface paths {
         patch: operations["auth_updateMe"];
         trace?: never;
     };
+    "/api/v1/auth/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_requestReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_confirmReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/register": {
         parameters: {
             query?: never;
@@ -110,6 +142,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["auth_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_verifyEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/verify-email/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["auth_resendVerification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1038,6 +1102,10 @@ export interface components {
             /** Format: int32 */
             warningCount?: number;
         };
+        EmailRequest: {
+            /** Format: email */
+            email: string;
+        };
         ErrorView: {
             code?: string;
             message?: string;
@@ -1209,6 +1277,7 @@ export interface components {
             csrfToken?: string;
             displayName?: string;
             email?: string;
+            emailVerified?: boolean;
             /** Format: uuid */
             id?: string;
             platformRole?: string;
@@ -1315,6 +1384,10 @@ export interface components {
             /** Format: int32 */
             versionNo?: number;
         };
+        PasswordResetConfirmRequest: {
+            newPassword: string;
+            token: string;
+        };
         PostMessageRequest: {
             attachments?: components["schemas"]["Attachment"][];
             content: string;
@@ -1398,8 +1471,10 @@ export interface components {
         RegisterResponse: {
             displayName?: string;
             email?: string;
+            emailVerified?: boolean;
             /** Format: uuid */
             id?: string;
+            verificationRequired?: boolean;
         };
         RejectRequest: {
             note?: string;
@@ -1512,6 +1587,9 @@ export interface components {
             events?: components["schemas"]["TimelineEvent"][];
             truncated?: boolean;
             usage?: components["schemas"]["UsageView"];
+        };
+        TokenRequest: {
+            token: string;
         };
         UpdateMeRequest: {
             displayName?: string;
@@ -1707,6 +1785,50 @@ export interface operations {
             };
         };
     };
+    auth_requestReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_confirmReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     auth_register: {
         parameters: {
             query?: never;
@@ -1728,6 +1850,50 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RegisterResponse"];
                 };
+            };
+        };
+    };
+    auth_verifyEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    auth_resendVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

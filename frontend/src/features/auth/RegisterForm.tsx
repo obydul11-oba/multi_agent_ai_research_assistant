@@ -18,6 +18,7 @@ export function RegisterForm() {
   const router = useRouter();
   const registration = useRegister();
   const [formError, setFormError] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const { register, handleSubmit, setError, formState: { errors } } = useForm<RegisterValues>({
     resolver: zodResolver(registerSchema),
   });
@@ -25,8 +26,9 @@ export function RegisterForm() {
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     try {
-      await registration.mutateAsync(values);
-      router.replace("/dashboard");
+      const r = await registration.mutateAsync(values);
+      if (r.verificationRequired) setSentTo(values.email);
+      else router.replace("/dashboard");
     } catch (e) {
       if (e instanceof ApiError && e.code === "EMAIL_TAKEN") {
         setError("email", { type: "server", message: "An account with this email already exists." });
@@ -35,6 +37,17 @@ export function RegisterForm() {
       setFormError(applyApiError(e, setError, ["displayName", "email", "password"]));
     }
   });
+
+  if (sentTo) {
+    return (
+      <AuthCard title="Check your email" footer={<Link className="font-medium text-indigo-800 underline" href="/login">Back to sign in</Link>}>
+        <p className="text-sm text-slate-700" role="status">
+          We sent a confirmation link to <strong>{sentTo}</strong>. Open it to finish creating your account, then
+          sign in. The link expires in 24 hours.
+        </p>
+      </AuthCard>
+    );
+  }
 
   return (
     <AuthCard title="Create an account" footer={<>Already registered? <Link className="font-medium text-indigo-800 underline" href="/login">Sign in</Link></>}>

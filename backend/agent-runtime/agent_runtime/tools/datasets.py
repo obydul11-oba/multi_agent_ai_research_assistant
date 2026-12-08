@@ -14,6 +14,8 @@ from typing import Protocol
 
 import httpx
 
+from agent_runtime.resilience import breaker, get_with_retry
+
 from agent_runtime.tools.catalog import DatasetRecord
 
 log = logging.getLogger(__name__)
@@ -150,19 +152,24 @@ class LiveDatasets:
     async def aclose(self):
         await self.http.aclose()
 
+    async def _get(self, repository: str, url: str, params: dict) -> httpx.Response:
+        """Ch.26.2: retries with jitter on 429/5xx, and a circuit per repository."""
+        return await get_with_retry(self.http, url, params=params, circuit=breaker(f"datasets:{repository}"))
+
     async def _datacite(self, q: str, n: int) -> list[DatasetRecord]:
-        r = await self.http.get("https://api.datacite.org/dois",
-                                params={"query": q, "resource-type-id": "dataset", "page[size]": n})
+        r = await self._get("datacite", "https://api.datacite.org/dois",
+                            {"query": q, "resource-type-id": "dataset", "page[size]": n})
         r.raise_for_status()
         return [datacite_record(d) for d in r.json().get("data", [])]
 
     async def _zenodo(self, q: str, n: int) -> list[DatasetRecord]:
-        r = await self.http.get("https://zenodo.org/api/records", params={"q": q, "type": "dataset", "size": n})
+        r = await self._get("zenodo", "https://zenodo.org/api/records", {"q": q, "type": "dataset", "size": n})
         r.raise_for_status()
         return [zenodo_record(h) for h in r.json().get("hits", {}).get("hits", [])]
 
     async def _huggingface(self, q: str, n: int) -> list[DatasetRecord]:
-        r = await self.http.get("https://huggingface.co/api/datasets", params={"search": q, "limit": n, "full": "true"})
+        r = await self._get("huggingface", "https://huggingface.co/api/datasets",
+                            {"search": q, "limit": n, "full": "true"})
         r.raise_for_status()
         return [hf_record(x) for x in r.json() if not x.get("private") and not x.get("disabled")]
 

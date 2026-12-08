@@ -28,7 +28,13 @@ public class OutboxRepository {
         this.json = json;
     }
 
+    /** Adds the current W3C {@code traceparent}, if any, so the worker continues the request's trace (Ch.19.8). */
     public void insert(String stream, UUID aggregateId, Map<String, Object> payload, Duration delay) {
+        String traceparent = ai.researchworkspace.common.domain.Trace.current();
+        if (traceparent != null && !payload.containsKey("traceparent")) {
+            payload = new java.util.LinkedHashMap<>(payload);
+            payload.put("traceparent", traceparent);
+        }
         jdbc.sql("""
                 INSERT INTO outbox_events (stream, aggregate_id, payload, available_at)
                 VALUES (:s, :a, cast(:p AS jsonb), now() + make_interval(secs => :d))

@@ -49,8 +49,8 @@ class SchemaIntegrationTest {
                   AND table_name <> 'flyway_schema_history' ORDER BY table_name
                 """).query(String.class).list();
         // The blueprint's 30 tables (Ch.17) plus additions recorded as deviations: document_uploads (V4, D31) and
-        // data_files (V8, D86: the CSV tables Ch.31.9 plans).
-        assertThat(tables).hasSize(32).contains("document_uploads", "data_files",
+        // data_files (V8, D86: the CSV tables Ch.31.9 plans), auth_tokens (V9, D97: Ch.25.1 email links).
+        assertThat(tables).hasSize(33).contains("document_uploads", "data_files", "auth_tokens",
                 "users", "projects", "agent_executions", "execution_attempts", "document_chunks",
                 "chunk_embeddings", "research_findings", "finding_evidence", "outbox_events", "audit_log");
         assertThat(jdbc.sql("SELECT extname FROM pg_extension").query(String.class).list())

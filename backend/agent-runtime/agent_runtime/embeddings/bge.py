@@ -29,6 +29,11 @@ class BgeM3Embedder:
                     raise EmbeddingError(f"{self.model} has {dims} dimensions; the schema needs {DIMENSIONS}")
         return self._st
 
+    @property
+    def ready(self) -> bool:
+        """Ch.26.3 runtime readiness: the model is loaded."""
+        return self._st is not None
+
     def _encode(self, texts: list[str]) -> list[list[float]]:
         st = self._load()
         out = st.encode(texts, batch_size=self._batch, normalize_embeddings=True, convert_to_numpy=True)

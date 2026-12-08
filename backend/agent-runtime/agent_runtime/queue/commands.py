@@ -5,12 +5,18 @@ Agent workers form one consumer group on ``rw:agent-commands`` (``RUN``), ingest
 accepted the outcome; entries left pending by a dead worker are taken over with XAUTOCLAIM; a message with an
 unknown schema version goes to a dead-letter stream.
 """
+import asyncio
+import logging
+import socket
+import time
 from dataclasses import dataclass
 
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
 
 SUPPORTED_SCHEMA = "1"
+PRESENCE_PREFIX = "rw:worker:"
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -21,6 +27,11 @@ class Command:
     @property
     def execution_id(self) -> str | None:
         return self.fields.get("executionId")
+
+    @property
+    def traceparent(self) -> str | None:
+        """W3C trace context of the request that queued the command (Ch.19.8); optional."""
+        return self.fields.get("traceparent")
 
     @property
     def ingestion_job_id(self) -> str | None:
@@ -69,6 +80,22 @@ class CommandQueue:
                                                         "originalId": command.message_id})
         await self.ack(command.message_id)
 
+    async def announce(self, ttl_s: int) -> None:
+        """Ch.26.3 worker liveness: ``rw:worker:{group}:{consumer}`` exists while the worker is alive."""
+        await self.redis.set(f"{PRESENCE_PREFIX}{self.group}:{self.consumer}", str(int(time.time())), ex=ttl_s)
+
+    async def keep_alive(self, ttl_s: int, stop: asyncio.Event) -> None:
+        """Renews the presence key every third of its lifetime until ``stop``; a Redis outage is only logged."""
+        while not stop.is_set():
+            try:
+                await self.announce(ttl_s)
+            except Exception as e:
+                log.warning("presence heartbeat failed: %s", type(e).__name__)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=ttl_s / 3)
+            except TimeoutError:
+                pass
+
     async def cancel_flag(self, execution_id: str) -> bool:
         """``rw:cancel:{id}``, set by the Core when the user cancels a running execution (Ch.13.3)."""
         return bool(await self.redis.exists(f"rw:cancel:{execution_id}"))
@@ -80,3 +107,18 @@ def _s(v) -> str:
 
 def _decode(fields) -> dict[str, str]:
     return {_s(k): _s(v) for k, v in (fields or {}).items()}
+
+
+async def healthy(redis: Redis, stream: str, group: str, host: str | None = None) -> tuple[bool, str]:
+    """Ch.26.3 worker health for a container probe: a live presence key of a worker on this host, and the consumer
+    group joined on the stream."""
+    host = host or socket.gethostname()
+    keys = [k async for k in redis.scan_iter(match=f"{PRESENCE_PREFIX}{group}:{host}-*", count=100)]
+    if not keys:
+        return False, f"no heartbeat for {group} on {host}"
+    try:
+        groups = await redis.xinfo_groups(stream)
+    except ResponseError:
+        return False, f"stream {stream} missing"
+    names = {_s(g.get("name") if isinstance(g, dict) else g[b"name"]) for g in groups}
+    return (group in names), ("ok" if group in names else f"group {group} not joined")

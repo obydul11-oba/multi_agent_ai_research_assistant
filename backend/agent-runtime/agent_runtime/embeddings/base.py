@@ -28,6 +28,10 @@ class CachingEmbedder:
         self.model = inner.model
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
 
+    @property
+    def ready(self) -> bool:
+        return bool(getattr(self.inner, "ready", True))
+
     async def embed(self, texts: list[str]) -> list[list[float]]:
         keys = [hashlib.sha256(f"{self.model}\0{t}".encode()).hexdigest() for t in texts]
         missing = [i for i, k in enumerate(keys) if k not in self._cache]

@@ -151,3 +151,29 @@ def test_resumed_execution_copies_the_failed_runs_thread(database):
     assert client.searches == 2   # one retrieval plan (d1: dimensions + tables), not repeated
     with psycopg.connect(database["admin"], autocommit=True) as conn:
         assert conn.execute("SELECT count(*) FROM agent_rt.checkpoints WHERE thread_id = 'pg-src'").fetchone()[0] > 0
+
+
+def test_retention_deletes_only_threads_untouched_for_the_retention_period(database):
+    """A20 / D98: checkpoints of executions whose newest checkpoint is older than the retention are deleted."""
+    from agent_runtime.orchestrator.checkpoint import delete_expired
+
+    ask = LLMResponse(tool_calls=[ToolCall(call_id="1", name="ask_user", arguments={"question": "Which crop?"})])
+
+    async def make(execution_id):
+        async with postgres_checkpointer(database["runtime"]) as saver:
+            await _engine(Script(ask), saver).run(_spec(execution_id))
+
+    asyncio.run(make("exec-old"))
+    asyncio.run(make("exec-fresh"))
+    with psycopg.connect(database["admin"], autocommit=True) as conn:
+        conn.execute("UPDATE agent_rt.checkpoints SET checkpoint = jsonb_set(checkpoint, '{ts}', "
+                     "to_jsonb((now() - interval '40 days')::text)) WHERE thread_id = 'exec-old'")
+
+    async def prune():
+        async with postgres_checkpointer(database["runtime"]) as saver:
+            return await delete_expired(saver, 37)
+
+    assert asyncio.run(prune()) == 1
+    with psycopg.connect(database["admin"], autocommit=True) as conn:
+        left = {r[0] for r in conn.execute("SELECT DISTINCT thread_id FROM agent_rt.checkpoints")}
+    assert "exec-old" not in left and "exec-fresh" in left

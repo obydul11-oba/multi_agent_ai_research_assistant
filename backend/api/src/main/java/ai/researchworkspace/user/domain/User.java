@@ -14,7 +14,8 @@ public record User(
         UserStatus status,
         Map<String, Object> preferences,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        Instant emailVerifiedAt) {
 
     public enum PlatformRole { USER, ADMIN }
 
@@ -26,5 +27,10 @@ public record User(
 
     public boolean active() {
         return status == UserStatus.ACTIVE;
+    }
+
+    /** Ch.25.1: the address was confirmed through an emailed link (accounts older than V9 count as confirmed). */
+    public boolean emailVerified() {
+        return emailVerifiedAt != null;
     }
 }

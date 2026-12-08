@@ -74,3 +74,36 @@ def test_idle_messages_are_taken_over_unless_touched(redis_url):
         return [c.execution_id for c in taken]
 
     assert run(flow()) == ["b"]
+
+
+def test_presence_heartbeat_and_health_probe(redis_url):
+    """Ch.26.3 workers: heartbeat key in Redis and consumer group joined."""
+    from redis.asyncio import Redis
+
+    from agent_runtime.queue.commands import healthy
+
+    async def flow():
+        redis = Redis.from_url(redis_url)
+        await redis.delete("hs")
+        q = CommandQueue(redis, "hs", "hg", "host1-42", "dead")
+        before = await healthy(redis, "hs", "hg", host="host1")
+        await q.announce(30)
+        no_group = await healthy(redis, "hs", "hg", host="host1")
+        await q.ensure_group()
+        ok = await healthy(redis, "hs", "hg", host="host1")
+        other_host = await healthy(redis, "hs", "hg", host="host2")
+        ttl = await redis.ttl("rw:worker:hg:host1-42")
+        stop = asyncio.Event()
+        task = asyncio.create_task(q.keep_alive(30, stop))
+        await asyncio.sleep(0.05)
+        stop.set()
+        await task
+        await redis.aclose()
+        return before, no_group, ok, other_host, ttl
+
+    before, no_group, ok, other_host, ttl = run(flow())
+    assert before == (False, "no heartbeat for hg on host1")
+    assert no_group[0] is False
+    assert ok == (True, "ok")
+    assert other_host[0] is False
+    assert 0 < ttl <= 30

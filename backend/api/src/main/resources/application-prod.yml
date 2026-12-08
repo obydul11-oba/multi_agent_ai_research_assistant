@@ -1,0 +1,31 @@
+# Production profile (SPRING_PROFILES_ACTIVE=prod; infra/compose.prod.yaml, Ch.30). Only what differs from
+# application.yml; every secret still comes from the environment (secret manager or Docker secrets, Ch.25.1).
+server:
+  # Behind Caddy: client IP for rate limits and https scheme (HSTS, Secure cookie) from X-Forwarded-* (A8, D99).
+  forward-headers-strategy: native
+
+management:
+  server:
+    # Health and metrics on their own port, never routed by the proxy (only the private network reaches it).
+    port: ${MANAGEMENT_PORT:8081}
+
+logging:
+  structured:
+    format:
+      # Ch.26.1: JSON lines with time, level, traceId and userHash from the MDC; no document text or prompts.
+      console: ecs
+
+rw:
+  auth:
+    email:
+      require-verification: ${RW_REQUIRE_EMAIL_VERIFICATION:true}
+  mail:
+    provider: ${MAIL_PROVIDER:smtp}
+  session:
+    cookie-secure: true
+
+springdoc:
+  api-docs:
+    # A88 decided (D99): the API description is not served in production; the committed
+    # contracts/openapi/public.yaml is the reference.
+    enabled: ${API_DOCS_ENABLED:false}

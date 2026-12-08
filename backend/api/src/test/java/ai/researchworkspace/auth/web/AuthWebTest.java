@@ -48,16 +48,17 @@ class AuthWebTest {
     @Autowired MockMvc mvc;
     @MockitoBean AuthService auth;
     @MockitoBean UserService users;
+    @MockitoBean ai.researchworkspace.auth.service.AccountEmailService emails;
 
     static User user(Map<String, Object> prefs) {
         return new User(ID, "r@example.org", "hash", "Rima", PlatformRole.USER, UserStatus.ACTIVE, prefs,
-                Instant.now(), Instant.now());
+                Instant.now(), Instant.now(), Instant.now());
     }
 
     @BeforeEach
     void setUp() {
         when(auth.login(eq("r@example.org"), anyString(), anyString())).thenReturn(PRINCIPAL);
-        when(users.isActive(ID)).thenReturn(true);
+        when(users.sessionAllowed(eq(ID), any())).thenReturn(true);
         when(users.get(ID)).thenReturn(user(Map.of("citationStyle", "apa")));
     }
 
@@ -188,7 +189,7 @@ class AuthWebTest {
     @Test
     void disablingTheAccountEndsTheSessionImmediately() throws Exception {
         Session s = login();
-        when(users.isActive(ID)).thenReturn(false);
+        when(users.sessionAllowed(eq(ID), any())).thenReturn(false);
         mvc.perform(get("/api/v1/auth/me").session(s.session()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));

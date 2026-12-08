@@ -51,7 +51,7 @@ class AuthServiceTest {
 
     static User user(UserStatus status) {
         return new User(UUID.randomUUID(), "r@example.org", HASH, "Rima", PlatformRole.USER, status, Map.of(),
-                Instant.now(), Instant.now());
+                Instant.now(), Instant.now(), Instant.now());
     }
 
     @Test
@@ -67,6 +67,22 @@ class AuthServiceTest {
         assertThat(ENCODER.matches(PASSWORD, hash.getValue())).isTrue();
         assertThat(result).isSameAs(created);
         verify(audit).record(any(AuditEvent.class));
+    }
+
+    @Test
+    void loginBeforeVerificationIs403WhenRequired() {
+        AccountEmailProperties required = new AccountEmailProperties(true, null, null, null, null, null, null);
+        AuthService strict = new AuthService(users, ENCODER, POLICY, limiter, audit, LIMITS, required);
+        User unverified = new User(UUID.randomUUID(), "r@example.org", HASH, "Rima", PlatformRole.USER,
+                UserStatus.ACTIVE, Map.of(), Instant.now(), Instant.now(), null);
+        when(users.findByEmail("r@example.org")).thenReturn(Optional.of(unverified));
+        assertThatThrownBy(() -> strict.login("r@example.org", PASSWORD, "ip"))
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.status()).isEqualTo(403);
+                    assertThat(e.code()).isEqualTo("EMAIL_NOT_VERIFIED");
+                });
+        // Not required (development default): the same account signs in.
+        assertThat(service.login("r@example.org", PASSWORD, "ip").id()).isEqualTo(unverified.id());
     }
 
     @Test

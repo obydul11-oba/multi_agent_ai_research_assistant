@@ -113,6 +113,34 @@ paths:
           description: OK
       tags:
       - auth-controller
+  /api/v1/auth/password-reset:
+    post:
+      operationId: auth_requestReset
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+      tags:
+      - auth-controller
+  /api/v1/auth/password-reset/confirm:
+    post:
+      operationId: auth_confirmReset
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordResetConfirmRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+      tags:
+      - auth-controller
   /api/v1/auth/register:
     post:
       operationId: auth_register
@@ -128,6 +156,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RegisterResponse"
+          description: OK
+      tags:
+      - auth-controller
+  /api/v1/auth/verify-email:
+    post:
+      operationId: auth_verifyEmail
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+      tags:
+      - auth-controller
+  /api/v1/auth/verify-email/resend:
+    post:
+      operationId: auth_resendVerification
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+        required: true
+      responses:
+        "200":
           description: OK
       tags:
       - auth-controller
@@ -2078,6 +2134,16 @@ components:
         warningCount:
           type: integer
           format: int32
+    EmailRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          minLength: 0
+      required:
+      - email
     ErrorView:
       type: object
       properties:
@@ -2374,6 +2440,8 @@ components:
           type: string
         email:
           type: string
+        emailVerified:
+          type: boolean
         id:
           type: string
           format: uuid
@@ -2561,6 +2629,20 @@ components:
         versionNo:
           type: integer
           format: int32
+    PasswordResetConfirmRequest:
+      type: object
+      properties:
+        newPassword:
+          type: string
+          maxLength: 128
+          minLength: 12
+        token:
+          type: string
+          maxLength: 200
+          minLength: 0
+      required:
+      - newPassword
+      - token
     PostMessageRequest:
       type: object
       properties:
@@ -2722,9 +2804,13 @@ components:
           type: string
         email:
           type: string
+        emailVerified:
+          type: boolean
         id:
           type: string
           format: uuid
+        verificationRequired:
+          type: boolean
     RejectRequest:
       type: object
       properties:
@@ -2944,6 +3030,15 @@ components:
           type: boolean
         usage:
           $ref: "#/components/schemas/UsageView"
+    TokenRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          maxLength: 200
+          minLength: 0
+      required:
+      - token
     UpdateMeRequest:
       type: object
       properties:

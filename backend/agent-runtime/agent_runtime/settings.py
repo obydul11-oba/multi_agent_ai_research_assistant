@@ -73,6 +73,18 @@ class Settings(BaseSettings):
     ingest_stream: str = "rw:ingestion-commands"
     ingest_group: str = "ingestion-workers"
     ingest_dead_letter_stream: str = "rw:ingestion-commands:dead"
+    # Network isolation of the parse process (Ch.25.1 "parse in sandbox without network"): namespace = a new user
+    # and network namespace (unshare), refused if the host does not allow it; auto = namespace when available;
+    # none = environment only. Production also runs the ingestion worker on an internal-only network (D101).
+    parse_network_isolation: Literal["auto", "namespace", "none"] = "auto"
+
+    # ---- Operations (Ch.26) ----
+    log_format: Literal["text", "json"] = "text"               # json: one object per line with traceId etc.
+    checkpoint_retention_days: int = Field(default=37, ge=8)   # 30 days after the latest possible terminal state
+    retention_interval_s: float = Field(default=3600.0, gt=0)  # how often the agent worker prunes checkpoints
+    presence_ttl_s: int = Field(default=45, ge=10)             # worker heartbeat key in Redis (Ch.26.3)
+    breaker_failures: int = Field(default=5, ge=1)             # consecutive failures that open a provider circuit
+    breaker_reset_s: float = Field(default=30.0, gt=0)         # how long it stays open before one trial call
 
     def model_for(self, alias: str) -> str:
         return {"fast": self.llm_model_fast, "reasoning": self.llm_model_reasoning}[alias]

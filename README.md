@@ -56,6 +56,7 @@ scripts/dev-down.sh          # stop (add --wipe to delete all local data)
 | PostgreSQL 18 + pgvector 0.8.7 | `localhost:5432` |
 | Redis 8 | `localhost:6379` |
 | SeaweedFS S3 API | `http://localhost:8333` |
+| Mailpit (account emails with `MAIL_PROVIDER=smtp`) | UI `http://localhost:8025`, SMTP `localhost:1025` |
 
 Publish the agent and tool catalog to a running API (validates offline first; idempotent):
 
@@ -144,6 +145,37 @@ for unit tests and, with the API, `scripts/run-runtime.sh`, `scripts/run-worker.
 `scripts/run-ingestion-worker.sh` running, `(cd frontend && npx playwright install chromium && npm run e2e)` for the
 browser journeys. After changing a public route, `scripts/export-openapi.sh` refreshes `contracts/openapi/public.yaml` and the
 web client's types.
+
+## Accounts, operations and production
+
+Account emails: in development `MAIL_PROVIDER=log` writes verification and reset links to the API log and sign-in
+does not wait for verification. `MAIL_PROVIDER=smtp RW_REQUIRE_EMAIL_VERIFICATION=true scripts/run-api.sh` sends
+them to Mailpit and requires the link, as production does. Every API response carries `X-Trace-Id`; the same id is in
+the audit log and on the worker's log lines of the run (`docs/runbooks/debugging.md`). Health:
+`/actuator/health/liveness`, `/actuator/health/readiness`, metrics at `/actuator/prometheus`.
+
+Hardening checks on the development stack (API started with `MAIL_PROVIDER=smtp FORWARD_HEADERS_STRATEGY=native`):
+
+```bash
+cd backend/agent-runtime
+uv run python ../../scripts/smoke-hardening.py --worker-log worker.log   # email flows, trace, fault injection, headers
+uv run python ../../scripts/load-test.py --users 8 --minutes 2            # latency, throughput, abuse limits
+uv run python ../../scripts/eval-recommendations.py                       # Ch.29 recommendation metrics (153 requests)
+```
+
+Production-like stack: every process in a container behind Caddy, secrets as files, the ingestion worker without
+internet (`docs/runbooks/deploy.md`):
+
+```bash
+cp .env.production.example .env.production && scripts/prod-secrets.sh
+docker compose --env-file .env.production -f infra/compose.prod.yaml --profile local up -d --build
+# publish the catalog (see the runbook), then:
+(cd backend/agent-runtime && uv run python ../../scripts/smoke-prod-stack.py)        # http://localhost:8088
+```
+
+Runbooks: [deploy](docs/runbooks/deploy.md), [backup and restore](docs/runbooks/backup-restore.md),
+[debugging a run](docs/runbooks/debugging.md). Security: [risk register](docs/security/risk-register.md);
+accessibility: [manual audit](docs/accessibility/manual-audit.md). CI: `.github/workflows/ci.yml`.
 
 Start the Python agent runtime (internal only, port 8000):
 

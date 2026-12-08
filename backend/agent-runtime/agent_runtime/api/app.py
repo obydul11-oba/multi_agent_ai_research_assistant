@@ -5,8 +5,9 @@ token. Run with: ``uv run uvicorn agent_runtime.api.app:app --port 8000``.
 """
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from agent_runtime.api.auth import ServiceCaller
@@ -14,6 +15,7 @@ from agent_runtime.embeddings.base import DIMENSIONS, Embedder
 from agent_runtime.embeddings.factory import create_embedder
 from agent_runtime.intent.analyzer import IntentAnalyzer, IntentError
 from agent_runtime.llm.factory import build_llm_gateway
+from agent_runtime.observability import bound, trace_id_of
 from agent_runtime.orchestrator.bootstrap import build_agent_registry
 from agent_runtime.registry.agent_registry import AgentRegistry
 from agent_runtime.schemas.embeddings import EmbeddingRequest
@@ -25,11 +27,24 @@ log = logging.getLogger("agent_runtime.api")
 
 def create_app(settings: Settings | None = None, registry: AgentRegistry | None = None,
                analyzer: IntentAnalyzer | None = None, embedder: Embedder | None = None) -> FastAPI:
-    app = FastAPI(title="agent-runtime", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # Ch.26.3: readiness waits for the embedding model; load it in the background, not on the first request.
+        warm = asyncio.create_task(_warm_up(app.state.embedder))
+        yield
+        warm.cancel()
+
+    app = FastAPI(title="agent-runtime", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.settings = settings or get_settings()
     app.state.registry = registry if registry is not None else build_agent_registry()
     app.state.analyzer = analyzer or IntentAnalyzer(build_llm_gateway(app.state.settings))
     app.state.embedder = embedder or create_embedder(app.state.settings)
+
+    @app.middleware("http")
+    async def trace(request: Request, call_next):
+        """Continues the Core's W3C trace in this request's log lines (Ch.19.8)."""
+        with bound(traceId=trace_id_of(request.headers.get("traceparent"))):
+            return await call_next(request)
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):  # never leak internals (mirrors the Core's problem format)
@@ -42,10 +57,13 @@ def create_app(settings: Settings | None = None, registry: AgentRegistry | None 
 
     @app.get("/internal/v1/health/ready")
     async def ready() -> JSONResponse:
+        """Ch.26.3: manifests loaded and embedding model ready. Never checks external providers."""
         agents = len(app.state.registry.manifests())
-        body = {"status": "UP" if agents else "DOWN", "agents": agents,
+        embedding = bool(getattr(app.state.embedder, "ready", True))
+        up = agents > 0 and embedding
+        body = {"status": "UP" if up else "DOWN", "agents": agents, "embeddingReady": embedding,
                 "llmProvider": app.state.settings.llm_provider}
-        return JSONResponse(status_code=200 if agents else 503, content=body)
+        return JSONResponse(status_code=200 if up else 503, content=body)
 
     @app.get("/internal/v1/manifests")
     async def manifests(caller: ServiceCaller) -> dict:
@@ -80,6 +98,13 @@ def create_app(settings: Settings | None = None, registry: AgentRegistry | None 
         return JSONResponse(content={"model": embedder.model, "dimensions": DIMENSIONS, "vectors": vectors})
 
     return app
+
+
+async def _warm_up(embedder: Embedder) -> None:
+    try:
+        await embedder.embed(["readiness warm-up"])
+    except Exception as e:
+        log.warning("embedding warm-up failed: %s", type(e).__name__)
 
 
 app = create_app()

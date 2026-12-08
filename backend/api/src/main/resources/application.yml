@@ -27,6 +27,10 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # Ch.26.2/26.3: a stalled Redis must fail fast (readiness DOWN within the probe's timeout), not block requests
+      # for the client's 60 s default.
+      timeout: 2s
+      connect-timeout: 2s
   session:
     # Server-side sessions in Redis (ADR-012). Idle timeout 12 h; the 7-day absolute limit is ActiveSessionFilter.
     timeout: 12h
@@ -37,6 +41,10 @@ spring:
 server:
   port: ${API_PORT:8080}
   shutdown: graceful
+  # Behind the reverse proxy (production profile: native): the client address and scheme come from
+  # X-Forwarded-For / X-Forwarded-Proto, trusted only when the direct peer is a private or loopback address
+  # (Tomcat RemoteIpValve defaults; narrow with server.tomcat.remoteip.internal-proxies; A8, D99).
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
   error:
     include-stacktrace: never
     include-message: never
@@ -99,6 +107,25 @@ rw:
     max-attempts: 3
     source-url-ttl: 15m
     extract-url-ttl: 60m
+  auth:
+    email:
+      # Ch.25.1 / Ch.27.1: sign-in waits for the emailed confirmation link when true (production profile: true).
+      require-verification: ${RW_REQUIRE_EMAIL_VERIFICATION:false}
+      web-base-url: ${WEB_BASE_URL:http://localhost:3000}   # origin written into emailed links
+      verify-ttl: 24h
+      reset-ttl: 30m
+  mail:
+    # log: development only, the message (with its link) goes to the API log. smtp: any SMTP relay; Mailpit in
+    # infra/compose.yaml (http://localhost:8025 shows the messages).
+    provider: ${MAIL_PROVIDER:log}
+    from: ${MAIL_FROM:Research Workspace <no-reply@localhost>}
+    smtp-host: ${SMTP_HOST:localhost}
+    smtp-port: ${SMTP_PORT:1025}
+    smtp-username: ${SMTP_USERNAME:}
+    smtp-password: ${SMTP_PASSWORD:}
+    smtp-starttls: ${SMTP_STARTTLS:false}
+  maintenance:
+    scheduling-enabled: ${RW_EXECUTION_SCHEDULING:true}   # project purge (30 days), expired email tokens
   session:
     # The rw_session cookie is built in SecurityConfig (HttpOnly, SameSite=Lax). Browsers accept Secure cookies on
     # http://localhost; set false only for another plain-HTTP dev host.
@@ -108,12 +135,28 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       show-details: never
       probes:
         enabled: true
+      # Ch.26.3: liveness = the process responds (never an external dependency: no restart loops);
+      # readiness = database and Redis reachable (migrations ran before the context started).
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+  health:
+    mail:
+      enabled: false
+  metrics:
+    tags:
+      application: research-workspace-api
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true   # Ch.26.1 "API latency: histograms per route"
 
 # The public OpenAPI document (blueprint Ch.9 "OpenAPI document", Ch.28 contracts/openapi/public.yaml). Only the
 # /api/v1 routes; keys sorted so the committed copy diffs cleanly. Regenerate with scripts/export-openapi.sh.

@@ -90,7 +90,7 @@ public class IngestionService {
             return new IngestionClaim(jobId, c.attemptCount() + 1, lease, c.projectId(), c.documentId(),
                     c.versionId(), c.versionNo(), c.filename(), c.sha256(), c.sizeBytes(), c.stage(),
                     store.presignGet(c.objectKey(), limits.sourceUrlTtl()).url(),
-                    store.presignPut(extractKey, "application/json", null, limits.extractUrlTtl()).url(),
+                    store.presignPutForService(extractKey, "application/json", limits.extractUrlTtl()).url(),
                     c.extractedTextKey() == null ? null
                             : store.presignGet(c.extractedTextKey(), limits.extractUrlTtl()).url(),
                     stored.count(), stored.model());

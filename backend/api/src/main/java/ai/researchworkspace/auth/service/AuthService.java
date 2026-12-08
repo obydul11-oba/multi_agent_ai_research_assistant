@@ -36,11 +36,19 @@ public class AuthService {
     private final RateLimiter limiter;
     private final AuditService audit;
     private final AuthLimits limits;
+    private final boolean requireVerifiedEmail;
     /** Hash checked when the email is unknown, so response time does not reveal whether an account exists. */
     private final String dummyHash;
 
     public AuthService(UserService users, PasswordEncoder encoder, PasswordPolicy policy, RateLimiter limiter,
                        AuditService audit, AuthLimits limits) {
+        this(users, encoder, policy, limiter, audit, limits, AccountEmailProperties.defaults());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AuthService(UserService users, PasswordEncoder encoder, PasswordPolicy policy, RateLimiter limiter,
+                       AuditService audit, AuthLimits limits, AccountEmailProperties email) {
+        this.requireVerifiedEmail = email.requireVerification();
         this.users = users;
         this.encoder = encoder;
         this.policy = policy;
@@ -84,6 +92,12 @@ public class AuthService {
 
         User user = found.get();
         limiter.reset(accountKey);
+        if (requireVerifiedEmail && !user.emailVerified()) {
+            audit.record(new AuditEvent(ActorType.USER, user.id().toString(), null, "auth.login", "user",
+                    user.id().toString(), Outcome.DENIED, Map.of("reason", "email_not_verified", "ip", clientIp), null));
+            throw new ApiException(403, AuthErrorCodes.EMAIL_NOT_VERIFIED,
+                    "Confirm your email address first: open the link we sent, or ask for a new one");
+        }
         if (encoder.upgradeEncoding(user.passwordHash())) {
             users.replacePasswordHash(user.id(), encoder.encode(password));
         }

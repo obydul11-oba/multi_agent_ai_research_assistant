@@ -41,6 +41,9 @@ import tools.jackson.databind.json.JsonMapper;
 public class SecurityConfig {
     public static final String CSRF_HEADER = "X-CSRF-Token";
     public static final String SESSION_COOKIE = "rw_session";
+    /** Auth routes used without a session (no CSRF token exists yet). */
+    static final String[] PUBLIC_AUTH = {"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/verify-email",
+            "/api/v1/auth/verify-email/resend", "/api/v1/auth/password-reset", "/api/v1/auth/password-reset/confirm"};
 
     @Bean
     SecurityContextRepository securityContextRepository() {
@@ -100,10 +103,12 @@ public class SecurityConfig {
                         .csrfTokenRepository(csrf)
                         // Plain (unmasked) token: the SPA sends back exactly the value it received.
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
-                        .ignoringRequestMatchers("/api/v1/auth/register", "/api/v1/auth/login"))
+                        .ignoringRequestMatchers(PUBLIC_AUTH))
                 .authorizeHttpRequests(a -> a
-                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_AUTH).permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                        // Metrics: on the management port in production, which the proxy never routes (D99).
+                        .requestMatchers(HttpMethod.GET, "/actuator/prometheus").permitAll()
                         .requestMatchers("/error").permitAll()
                         // The public API description (no data; off with API_DOCS_ENABLED=false).
                         .requestMatchers(HttpMethod.GET, "/v3/api-docs", "/v3/api-docs.yaml").permitAll()

@@ -129,6 +129,20 @@ public class ProjectRepository {
                 .param("p", projectId).param("from", from.name()).param("to", to.name()).update() == 1;
     }
 
+    /** One project past its recovery window, locked and skipped by concurrent purge passes (Ch.17.8). */
+    public java.util.Optional<UUID> lockPurgeable(Instant deletedBefore) {
+        return jdbc.sql("""
+                SELECT id FROM projects
+                WHERE deleted_at IS NOT NULL AND deleted_at < :cutoff
+                ORDER BY deleted_at LIMIT 1 FOR UPDATE SKIP LOCKED
+                """).param("cutoff", Timestamp.from(deletedBefore)).query(UUID.class).optional();
+    }
+
+    /** Hard delete; every project table cascades from {@code projects} (V1 foreign keys). */
+    public void hardDelete(UUID projectId) {
+        jdbc.sql("DELETE FROM projects WHERE id = :p AND deleted_at IS NOT NULL").param("p", projectId).update();
+    }
+
     /** Soft delete; the purge job hard-deletes after the recovery window (Ch.17.8). Returns the deletion time. */
     public Instant markPendingDeletion(UUID projectId) {
         return jdbc.sql("""

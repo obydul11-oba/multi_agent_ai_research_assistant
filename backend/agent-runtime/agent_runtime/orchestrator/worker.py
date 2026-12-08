@@ -37,6 +37,7 @@ from agent_runtime.queue.commands import Command, CommandQueue
 from agent_runtime.registry.agent_registry import AgentRegistry
 from agent_runtime.schemas.common import ExecutionSpec, Passage, RetrievalRequest
 from agent_runtime.tools.registry import ToolRegistry
+from agent_runtime.observability import bind, configure_logging, continue_trace
 
 log = logging.getLogger("agent_runtime.worker")
 
@@ -235,6 +236,9 @@ class Worker:
     # ---- one command ------------------------------------------------------------------------------------------
 
     async def handle(self, command: Command) -> None:
+        # Runs in its own task: the log context below belongs to this command only (Ch.19.8, Ch.26.1).
+        continue_trace(command.traceparent)
+        bind(executionId=command.execution_id)
         if not command.supported():
             log.warning("dead-lettering unsupported command %s: %s", command.message_id, command.fields)
             await self.queue.dead_letter(command, "unsupported type or schema version")
@@ -251,6 +255,7 @@ class Worker:
         if claim is None:
             await self.queue.ack(command.message_id)
             return
+        bind(attemptNo=claim.spec.attempt_no, projectId=claim.spec.project_id)
         try:
             delivered = await self.attempt(command, claim)
         except Superseded:
@@ -397,7 +402,8 @@ async def serve() -> None:
     from agent_runtime.tools.citations import SourceVerifier
     from agent_runtime.llm.factory import build_llm_gateway
     from agent_runtime.orchestrator.bootstrap import build_agent_registry
-    from agent_runtime.orchestrator.checkpoint import postgres_checkpointer
+    from agent_runtime.orchestrator.checkpoint import postgres_checkpointer, retention_loop
+    from agent_runtime.resilience import configure as configure_breakers
     from agent_runtime.settings import get_settings
 
     settings = get_settings()
@@ -416,8 +422,12 @@ async def serve() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    configure_breakers(settings.breaker_failures, settings.breaker_reset_s)
     try:
         async with postgres_checkpointer(settings.runtime_database_url) as saver:
+            background = [asyncio.create_task(queue.keep_alive(settings.presence_ttl_s, stop)),
+                          asyncio.create_task(retention_loop(saver, settings.checkpoint_retention_days,
+                                                             settings.retention_interval_s, stop))]
             worker = Worker(queue, client, build_agent_registry(), build_tool_registry(scholarly, datasets),
                             build_llm_gateway(settings),
                             saver, worker_id, settings.worker_concurrency, settings.worker_heartbeat_s,
@@ -427,6 +437,8 @@ async def serve() -> None:
             log.info("worker %s reading %s as %s (concurrency %s)", worker_id, settings.command_stream,
                      settings.command_group, settings.worker_concurrency)
             await worker.run(stop)
+            stop.set()
+            await asyncio.gather(*background, return_exceptions=True)
             log.info("worker %s stopped", worker_id)
     finally:
         await client.aclose()
@@ -436,7 +448,8 @@ async def serve() -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from agent_runtime.settings import get_settings
+    configure_logging(get_settings().log_format)
     asyncio.run(serve())
 
 

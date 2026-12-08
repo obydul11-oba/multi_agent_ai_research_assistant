@@ -56,6 +56,19 @@ public class UserService {
         return users.updateProfile(id, name, prefs).orElseThrow(() -> ApiException.notFound("User not found"));
     }
 
+    /**
+     * ADR-012 / Ch.25.1: a session is honoured only while the account is ACTIVE and was established after the last
+     * credential change (a password reset ends every earlier session).
+     */
+    @Transactional(readOnly = true)
+    public boolean sessionAllowed(UUID id, java.time.Instant loginAt) {
+        return users.findSessionState(id)
+                .filter(s -> s.status() == User.UserStatus.ACTIVE)
+                .map(s -> s.credentialsChangedAt() == null
+                        || (loginAt != null && !loginAt.isBefore(s.credentialsChangedAt())))
+                .orElse(false);
+    }
+
     @Transactional
     public void replacePasswordHash(UUID id, String passwordHash) {
         users.updatePasswordHash(id, passwordHash);

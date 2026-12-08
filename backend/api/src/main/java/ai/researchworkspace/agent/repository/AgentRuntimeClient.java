@@ -55,6 +55,7 @@ public class AgentRuntimeClient {
                     .timeout(props.readTimeout())
                     .header("Authorization", "Bearer " + serviceToken())
                     .header("Content-Type", "application/json")
+                    .header("traceparent", traceparent())
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(request)))
                     .build();
             HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
@@ -82,6 +83,7 @@ public class AgentRuntimeClient {
                     .timeout(props.readTimeout())
                     .header("Authorization", "Bearer " + serviceToken())
                     .header("Content-Type", "application/json")
+                    .header("traceparent", traceparent())
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(Map.of("texts", texts))))
                     .build();
             HttpResponse<byte[]> res = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
@@ -108,5 +110,11 @@ public class AgentRuntimeClient {
                 .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(TOKEN_LIFETIME_S)))
                 .jwtID(UUID.randomUUID().toString())
                 .build());
+    }
+
+    /** Ch.19.8: the runtime continues the caller's trace. */
+    private static String traceparent() {
+        String current = ai.researchworkspace.common.domain.Trace.current();
+        return current != null ? current : ai.researchworkspace.common.domain.Trace.continueOrStart(null);
     }
 }

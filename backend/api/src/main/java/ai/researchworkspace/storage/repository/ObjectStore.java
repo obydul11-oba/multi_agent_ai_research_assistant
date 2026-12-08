@@ -46,6 +46,8 @@ public class ObjectStore implements AutoCloseable {
     private final StorageProperties props;
     private final S3Client s3;
     private final S3Presigner presigner;
+    /** Signs URLs for services on the private network (ingestion workers), on the internal endpoint (D101). */
+    private final S3Presigner servicePresigner;
 
     public ObjectStore(StorageProperties props) {
         this.props = props;
@@ -64,6 +66,12 @@ public class ObjectStore implements AutoCloseable {
                 .build();
         this.presigner = S3Presigner.builder()
                 .endpointOverride(URI.create(props.publicEndpoint()))
+                .region(Region.of(props.region()))
+                .credentialsProvider(credentials)
+                .serviceConfiguration(pathStyle)
+                .build();
+        this.servicePresigner = S3Presigner.builder()
+                .endpointOverride(URI.create(props.endpoint()))
                 .region(Region.of(props.region()))
                 .credentialsProvider(credentials)
                 .serviceConfiguration(pathStyle)
@@ -107,9 +115,19 @@ public class ObjectStore implements AutoCloseable {
         return new PresignedUrl(req.url().toString(), "PUT", ttl.toSeconds());
     }
 
-    /** A plain download URL for a worker (no response overrides). */
+    /** A PUT of an object written by a worker (size unknown in advance), on the internal endpoint. */
+    public PresignedUrl presignPutForService(String key, String contentType, Duration ttl) {
+        var req = servicePresigner.presignPutObject(p -> p.signatureDuration(ttl).putObjectRequest(o -> o
+                .bucket(props.bucket()).key(key).contentType(contentType)));
+        return new PresignedUrl(req.url().toString(), "PUT", ttl.toSeconds());
+    }
+
+    /**
+     * A plain download URL for a worker (no response overrides), on the internal endpoint: the ingestion worker has
+     * no route to the public storage host in production (D101).
+     */
     public PresignedUrl presignGet(String key, Duration ttl) {
-        var req = presigner.presignGetObject(p -> p.signatureDuration(ttl).getObjectRequest(o -> o
+        var req = servicePresigner.presignGetObject(p -> p.signatureDuration(ttl).getObjectRequest(o -> o
                 .bucket(props.bucket()).key(key)));
         return new PresignedUrl(req.url().toString(), "GET", ttl.toSeconds());
     }
@@ -196,9 +214,28 @@ public class ObjectStore implements AutoCloseable {
         s3.deleteObject(b -> b.bucket(props.bucket()).key(key));
     }
 
+    /**
+     * Deletes every object whose key starts with {@code prefix} (a purged project's files, Ch.17.8). Returns the
+     * number deleted. The prefix must end with "/" so one project's prefix never matches another's.
+     */
+    public int deletePrefix(String prefix) {
+        if (prefix == null || !prefix.endsWith("/") || prefix.length() < 3) {
+            throw new IllegalArgumentException("prefix must be a non-trivial folder: " + prefix);
+        }
+        int deleted = 0;
+        for (var page : s3.listObjectsV2Paginator(b -> b.bucket(props.bucket()).prefix(prefix))) {
+            for (var object : page.contents()) {
+                delete(object.key());
+                deleted++;
+            }
+        }
+        return deleted;
+    }
+
     @Override
     public void close() {
         presigner.close();
+        servicePresigner.close();
         s3.close();
     }
 

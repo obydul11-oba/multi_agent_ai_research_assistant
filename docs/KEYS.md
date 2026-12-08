@@ -49,5 +49,29 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `CROSSREF_MAILTO` | Recommended with `live` | U12 | A contact email; puts requests in Crossref's faster "polite" pool. No signup. Sent to Crossref only. |
 | `DATASET_PROVIDER` | No (`fake`) | U19 | Dataset search for the Dataset Discovery agent: `fake` (default: six fixed records, no network) or `live` (DataCite, Zenodo and the Hugging Face Hub, queried in parallel). No keys: all three public APIs answer anonymously. |
 | `SEMANTIC_SCHOLAR_API_KEY` | No | later | Not used yet: no Semantic Scholar adapter in U12 (D53). |
+| `WEB_BASE_URL` | Yes in production (default http://localhost:3000) | U21 | Origin written into emailed links (verification, password reset). The public site address in production. |
+| `RW_REQUIRE_EMAIL_VERIFICATION` | No (`false`; `true` in the `prod` profile) | U21 | `true`: sign-in answers 403 EMAIL_NOT_VERIFIED until the emailed link is opened (Ch.25.1). Accounts created before V9 count as verified. |
+| `MAIL_PROVIDER`, `MAIL_FROM` | No (`log`) | U21 | `log` writes each account email, link included, to the API log (development only; the `prod` profile refuses it). `smtp` sends through `SMTP_*`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS` | Only with `MAIL_PROVIDER=smtp` | U21 | Any SMTP relay (your mail provider's submission host, port 587, STARTTLS, its credentials). Locally Mailpit (`infra/compose.yaml`): localhost:1025, no login, no TLS; UI at http://localhost:8025. Production: password from the secret manager (`smtp_password` file). |
+| `FORWARD_HEADERS_STRATEGY` | No (`none`; `native` in the `prod` profile) | U21 | `native`: the client address and scheme come from `X-Forwarded-*` sent by a proxy on a private address (Tomcat's internal-proxy ranges), so per-IP limits see the real client. Keep `none` when the API is reached directly. |
+| `SPRING_PROFILES_ACTIVE=prod` | Production | U21 | JSON (ECS) logs, management port 8081, API description off, verification required, SMTP, Secure cookie, forwarded headers. |
+| `LOG_FORMAT` | No (`text`; `json` in the runtime image) | U21 | Runtime log format. JSON lines carry `traceId`, `executionId`, `attemptNo`, `projectId`, never document text or prompts. |
+| `PARSE_NETWORK_ISOLATION` | No (`auto`) | U21 | `auto`: parse each PDF in an empty network namespace when the host permits unprivileged `unshare`, else proxy and offline settings only; `namespace`: refuse to start without it; `none`. In production the ingestion worker is also on a network with no internet route (D101). |
+| `CHECKPOINT_RETENTION_DAYS` | No (37) | U21 | Checkpoint threads whose newest write is older are deleted hourly by the agent worker (D98). |
+| `BREAKER_FAILURES`, `BREAKER_RESET_S` | No (5, 30) | U21 | Per-provider circuit breaker for scholarly and dataset sources: opens after this many consecutive failures, retries after this many seconds (Ch.26.2). |
+| `*_FILE` (e.g. `POSTGRES_PASSWORD_FILE`, `S3_SECRET_KEY_FILE`, `ANTHROPIC_API_KEY_FILE`) | Production | U21 | The container entrypoint reads the named file into the variable without `_FILE`: secrets stay Docker secrets, never environment values in compose files or images. |
 
-Later units add more settings; they are listed here when introduced.
+## Production secrets (infra/compose.prod.yaml)
+
+`.env.production` (copy of `.env.production.example`, git-ignored) holds only non-secret settings. Secrets are files
+in `SECRETS_DIR` (default `.secrets/prod/`, git-ignored); `scripts/prod-secrets.sh` creates random ones for a local
+run. In a real deployment create them in your secret manager, one set per environment:
+
+| File | What | How to get it |
+|---|---|---|
+| `postgres_password`, `runtime_db_password` | Database owner and checkpoint-role passwords | Generate (24+ random bytes). |
+| `runtime_database_url` | `postgresql://rw_runtime:<password>@postgres:5432/<db>` | Built from the above. |
+| `s3_secret_key` | Object storage secret (with `S3_ACCESS_KEY`) | Generate, or your object store's key limited to the bucket. |
+| `smtp_password` | SMTP relay password | Your mail provider. Empty for Mailpit. |
+| `anthropic_api_key` | Model key | Claude Console → API keys. Empty with `LLM_PROVIDER=fake`. |
+| `core-api.key.pem` / `.pub.pem`, `agent-runtime.key.pem` / `.pub.pem`, `ci-publisher.pub.pem` | ES256 service identities | `scripts/gen-dev-keys.sh` shows the commands (`openssl ecparam -name prime256v1`); new pairs per environment, rotated on a schedule. The `ci-publisher` private key belongs to CI only. |

@@ -1,0 +1,17 @@
+# Build contexts are the repository root (infra/docker/*.Dockerfile). Never send secrets or local builds.
+.git
+.env
+.env.*
+.secrets
+**/*.pem
+**/*.key
+**/node_modules
+**/.next
+**/.venv
+**/target
+**/__pycache__
+**/.pytest_cache
+frontend/test-results
+frontend/playwright-report
+backend/agent-runtime/models
+docs

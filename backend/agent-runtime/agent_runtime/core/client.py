@@ -18,6 +18,7 @@ from agent_runtime.core.service_token import mint
 from agent_runtime.errors import AgentError, ErrorClass
 from agent_runtime.schemas.common import ExecutionSpec, Passage
 from agent_runtime.schemas.data import DataFile
+from agent_runtime.observability import outgoing_traceparent
 
 ISSUER = "agent-runtime"
 GRANT_HEADER = "X-Execution-Grant"
@@ -278,6 +279,9 @@ class CoreClient:
 
     async def _send(self, method: str, path: str, json: Any = None, grant: str | None = None) -> httpx.Response:
         headers = {"Authorization": f"Bearer {mint(self._key, ISSUER, [])}"}
+        traceparent = outgoing_traceparent()
+        if traceparent:
+            headers["traceparent"] = traceparent   # the Core continues the run's trace (Ch.19.8)
         if grant:
             headers[GRANT_HEADER] = grant
         try:

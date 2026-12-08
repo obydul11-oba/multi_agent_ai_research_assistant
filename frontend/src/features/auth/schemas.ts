@@ -12,5 +12,14 @@ export const registerSchema = z.object({
   password: z.string().min(12, "Use at least 12 characters").max(128, "At most 128 characters"),
 });
 
+export const emailSchema = z.object({ email: z.email("Enter a valid email address").max(254) });
+
+export const resetSchema = z.object({
+  password: z.string().min(12, "Use at least 12 characters").max(128, "At most 128 characters"),
+  confirm: z.string(),
+}).refine((v) => v.password === v.confirm, { path: ["confirm"], message: "The passwords do not match" });
+
 export type LoginValues = z.infer<typeof loginSchema>;
 export type RegisterValues = z.infer<typeof registerSchema>;
+export type EmailValues = z.infer<typeof emailSchema>;
+export type ResetValues = z.infer<typeof resetSchema>;

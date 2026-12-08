@@ -1,7 +1,11 @@
 package ai.researchworkspace.auth.web;
 
 import ai.researchworkspace.auth.domain.AuthenticatedUser;
+import ai.researchworkspace.auth.service.AccountEmailService;
 import ai.researchworkspace.auth.service.AuthService;
+import ai.researchworkspace.auth.web.AuthDtos.EmailRequest;
+import ai.researchworkspace.auth.web.AuthDtos.PasswordResetConfirmRequest;
+import ai.researchworkspace.auth.web.AuthDtos.TokenRequest;
 import ai.researchworkspace.auth.web.AuthDtos.LoginRequest;
 import ai.researchworkspace.auth.web.AuthDtos.LoginResponse;
 import ai.researchworkspace.auth.web.AuthDtos.MeResponse;
@@ -30,18 +34,51 @@ class AuthController {
     private final AuthService auth;
     private final UserService users;
     private final SessionManager sessions;
+    private final AccountEmailService emails;
 
-    AuthController(AuthService auth, UserService users, SessionManager sessions) {
+    AuthController(AuthService auth, UserService users, SessionManager sessions, AccountEmailService emails) {
         this.auth = auth;
         this.users = users;
         this.sessions = sessions;
+        this.emails = emails;
     }
 
     @PostMapping("/register")
     ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
         User user = auth.register(body.email(), body.password(), body.displayName(), request.getRemoteAddr());
+        emails.sendVerification(user);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new RegisterResponse(user.id(), user.email(), user.displayName()));
+                .body(new RegisterResponse(user.id(), user.email(), user.displayName(), user.emailVerified(),
+                        emails.verificationRequired()));
+    }
+
+    /** Ch.25.1: confirms the address from the emailed link. 400 TOKEN_INVALID if unknown, used or expired. */
+    @PostMapping("/verify-email")
+    ResponseEntity<Void> verifyEmail(@Valid @RequestBody TokenRequest body, HttpServletRequest request) {
+        emails.verify(body.token(), request.getRemoteAddr());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Sends a new confirmation link; 202 whether or not the address has an unconfirmed account. */
+    @PostMapping("/verify-email/resend")
+    ResponseEntity<Void> resendVerification(@Valid @RequestBody EmailRequest body, HttpServletRequest request) {
+        emails.resendVerification(body.email(), request.getRemoteAddr());
+        return ResponseEntity.accepted().build();
+    }
+
+    /** Ch.25.1: emails a single-use reset link; 202 whether or not the address has an account. */
+    @PostMapping("/password-reset")
+    ResponseEntity<Void> requestReset(@Valid @RequestBody EmailRequest body, HttpServletRequest request) {
+        emails.requestReset(body.email(), request.getRemoteAddr());
+        return ResponseEntity.accepted().build();
+    }
+
+    /** Sets a new password from a reset link and ends every session of the account. */
+    @PostMapping("/password-reset/confirm")
+    ResponseEntity<Void> confirmReset(@Valid @RequestBody PasswordResetConfirmRequest body,
+                                      HttpServletRequest request) {
+        emails.resetPassword(body.token(), body.newPassword(), request.getRemoteAddr());
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/login")
@@ -75,6 +112,6 @@ class AuthController {
 
     private static MeResponse toMe(User user, String csrf) {
         return new MeResponse(user.id(), user.email(), user.displayName(), user.platformRole().name(),
-                user.preferences(), csrf);
+                user.preferences(), csrf, user.emailVerified());
     }
 }

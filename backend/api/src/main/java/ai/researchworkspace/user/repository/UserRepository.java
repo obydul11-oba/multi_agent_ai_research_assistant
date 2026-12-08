@@ -20,7 +20,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 public class UserRepository {
     private static final String COLUMNS =
-            "id, email, password_hash, display_name, platform_role, status, preferences, created_at, updated_at";
+            "id, email, password_hash, display_name, platform_role, status, preferences, created_at, updated_at, "
+            + "email_verified_at";
     private static final TypeReference<Map<String, Object>> MAP = new TypeReference<>() {};
 
     private final JdbcClient jdbc;
@@ -49,7 +50,7 @@ public class UserRepository {
     }
 
     public Optional<User> findByEmail(String email) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM users WHERE email = :email")
+        return jdbc.sql("SELECT " + COLUMNS + " FROM users WHERE email = cast(:email AS citext)")
                 .param("email", email).query(this::map).optional();
     }
 
@@ -68,6 +69,32 @@ public class UserRepository {
                 .query(this::map).optional();
     }
 
+    /** Session check on every request (ADR-012): status and when the credentials last changed. */
+    public Optional<SessionState> findSessionState(UUID id) {
+        return jdbc.sql("SELECT status, credentials_changed_at FROM users WHERE id = :id")
+                .param("id", id)
+                .query((rs, n) -> new SessionState(UserStatus.valueOf(rs.getString("status")),
+                        instant(rs, "credentials_changed_at")))
+                .optional();
+    }
+
+    public record SessionState(UserStatus status, java.time.Instant credentialsChangedAt) {}
+
+    /** Marks the address confirmed; false when it already was. */
+    public boolean markEmailVerified(UUID id) {
+        return jdbc.sql("UPDATE users SET email_verified_at = now(), updated_at = now() "
+                        + "WHERE id = :id AND email_verified_at IS NULL")
+                .param("id", id).update() == 1;
+    }
+
+    /** New password after a reset: sessions established before now end on their next request. */
+    public void resetPassword(UUID id, String passwordHash) {
+        jdbc.sql("""
+                UPDATE users SET password_hash = :hash, credentials_changed_at = now(), updated_at = now()
+                WHERE id = :id
+                """).param("id", id).param("hash", passwordHash).update();
+    }
+
     public void updatePasswordHash(UUID id, String passwordHash) {
         jdbc.sql("UPDATE users SET password_hash = :hash, updated_at = now() WHERE id = :id")
                 .param("id", id).param("hash", passwordHash).update();
@@ -83,6 +110,12 @@ public class UserRepository {
                 UserStatus.valueOf(rs.getString("status")),
                 json.readValue(rs.getString("preferences"), MAP),
                 rs.getTimestamp("created_at").toInstant(),
-                rs.getTimestamp("updated_at").toInstant());
+                rs.getTimestamp("updated_at").toInstant(),
+                instant(rs, "email_verified_at"));
+    }
+
+    private static java.time.Instant instant(ResultSet rs, String column) throws SQLException {
+        java.sql.Timestamp t = rs.getTimestamp(column);
+        return t == null ? null : t.toInstant();
     }
 }

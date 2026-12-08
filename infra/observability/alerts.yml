@@ -1,0 +1,24 @@
+# Alert examples of Ch.26.1, on the Core's metrics. Thresholds are starting points (A113); tune with real traffic.
+groups:
+  - name: research-workspace
+    rules:
+      - alert: ApiErrorRateSpike
+        expr: sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count[5m])) > 0.02
+        for: 10m
+        labels: {severity: page}
+        annotations: {summary: "More than 2% of API requests fail with 5xx"}
+      - alert: ApiLatencyP95
+        expr: histogram_quantile(0.95, sum by (le, uri) (rate(http_server_requests_seconds_bucket{uri!~"/api/v1/executions/.*/events"}[5m]))) > 1.5
+        for: 15m
+        labels: {severity: ticket}
+        annotations: {summary: "p95 latency above 1.5 s on {{ $labels.uri }}"}
+      - alert: ApiNotReady
+        expr: up{job="api"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations: {summary: "The Core API is not answering on its management port"}
+      - alert: DatabasePoolExhausted
+        expr: hikaricp_connections_pending > 0
+        for: 5m
+        labels: {severity: ticket}
+        annotations: {summary: "Requests are waiting for database connections"}

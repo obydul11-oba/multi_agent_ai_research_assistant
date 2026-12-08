@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
 *.pem
 *.key
 # TEST-ONLY keys for internal-API integration tests (see the README.txt beside them)

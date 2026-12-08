@@ -77,7 +77,7 @@ layers = [
     "agent_runtime.catalog.manifests",                     # business: manifest loading and validation
     "agent_runtime.agents : agent_runtime.registry : agent_runtime.tools : agent_runtime.knowledge",  # business: agents, registries, tools, context and verification
     "agent_runtime.llm : agent_runtime.core : agent_runtime.queue : agent_runtime.embeddings : agent_runtime.scholarly",  # data: LLM, Core API, Redis, embedders
-    "agent_runtime.schemas : agent_runtime.errors",        # shared contracts
+    "agent_runtime.schemas : agent_runtime.errors : agent_runtime.observability : agent_runtime.resilience",  # shared contracts, logging context, HTTP resilience
 ]
 
 [[tool.importlinter.contracts]]

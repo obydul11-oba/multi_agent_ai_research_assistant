@@ -2,8 +2,11 @@
 process with memory and time limits"; Ch.25.1 "parse in sandbox without network").
 
 The child gets a minimal environment: no credentials, a private temporary directory, Hugging Face offline mode and an
-unreachable HTTP proxy, so a parser cannot fetch anything. Full network isolation (a network namespace or a
-container without network) is the deployment's job (U21). The child prints one JSON document on stdout.
+unreachable HTTP proxy, so a parser cannot fetch anything through the usual libraries. Network isolation proper
+(D101): where the host allows unprivileged user namespaces the child also runs in its own empty network namespace
+(``unshare --user --net``; ``PARSE_NETWORK_ISOLATION``), and in production the ingestion worker runs on an
+internal-only network with no route to the internet (infra/compose.prod.yaml). The child prints one JSON document
+on stdout.
 
     python -m agent_runtime.ingestion.sandbox inspect|parse PARSER PDF_PATH
 """
@@ -11,6 +14,7 @@ import asyncio
 import json
 import os
 import resource
+import subprocess
 import sys
 import tempfile
 
@@ -22,6 +26,46 @@ _KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "HF_HOME", "XDG_CACHE_HOME", "PYTHONP
 
 class SandboxError(Exception):
     """The child failed, timed out or ran out of memory."""
+
+
+UNSHARE = ["unshare", "--user", "--net", "--map-root-user"]
+_isolation: dict = {"mode": "auto", "available": None}
+
+
+def configure(mode: str) -> None:
+    """``auto`` (namespace when the host allows it), ``namespace`` (required) or ``none``."""
+    if mode not in ("auto", "namespace", "none"):
+        raise ValueError(f"unknown network isolation mode: {mode}")
+    _isolation.update(mode=mode, available=None)
+
+
+def namespace_available() -> bool:
+    """Probes once whether ``unshare --user --net`` works here (often refused inside containers)."""
+    if _isolation["available"] is None:
+        try:
+            _isolation["available"] = subprocess.run([*UNSHARE, "true"], capture_output=True,
+                                                     timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _isolation["available"] = False
+    return _isolation["available"]
+
+
+def isolation_prefix() -> list[str]:
+    """The command prefix that puts the child in an empty network namespace, or [] (mode ``none`` or unavailable
+    under ``auto``). Mode ``namespace`` refuses to parse without it."""
+    mode = _isolation["mode"]
+    if mode == "none":
+        return []
+    if namespace_available():
+        return list(UNSHARE)
+    if mode == "namespace":
+        raise SandboxError("network isolation was required but this host does not allow unprivileged network "
+                           "namespaces")
+    return []
+
+
+def isolation_in_effect() -> str:
+    return "namespace" if _isolation["mode"] != "none" and namespace_available() else "environment only"
 
 
 def available_parser(requested: str) -> str:
@@ -54,7 +98,7 @@ async def run(command: str, parser: str, path: str, timeout_s: float, memory_mb:
 
     with tempfile.TemporaryDirectory(prefix="rw-parse-") as tmp:
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "agent_runtime.ingestion.sandbox", command, parser, path,
+            *isolation_prefix(), sys.executable, "-m", "agent_runtime.ingestion.sandbox", command, parser, path,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=child_env(tmp), cwd=tmp,
             preexec_fn=limits)
         try:

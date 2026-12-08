@@ -78,7 +78,7 @@ class ProjectWebTest {
 
     @BeforeEach
     void setUp() {
-        when(users.isActive(USER)).thenReturn(true);
+        when(users.sessionAllowed(eq(USER), any())).thenReturn(true);
     }
 
     @Test

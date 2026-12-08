@@ -1,0 +1,39 @@
+# Reverse proxy (blueprint Ch.30.1 "only the proxy accepts internet traffic", D69, D99). SITE_ADDRESS is the public
+# host name (automatic HTTPS from Let's Encrypt), or ":80" for a plain-HTTP local run.
+{
+	admin off
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+	}
+
+	# A16: the service-to-service API, actuator (health, metrics) and the API description never leave the
+	# private network.
+	@private path /internal /internal/* /actuator /actuator/* /v3/api-docs /v3/api-docs/*
+	respond @private 404
+
+	# Same origin for the API (session cookie SameSite=Lax, CSRF header, SSE without CORS; Ch.20.1, D69).
+	handle /api/* {
+		reverse_proxy api:8080 {
+			# Server-sent events: deliver each event at once.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		# Ch.25.1 Content Security Policy. 'unsafe-inline' for scripts: the Next.js bootstrap is inline and the
+		# pages are prerendered, so a per-request nonce is not available (A112). Uploads go straight to object
+		# storage (presigned URL), hence connect-src.
+		header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' {$S3_PUBLIC_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		reverse_proxy web:3000
+	}
+}

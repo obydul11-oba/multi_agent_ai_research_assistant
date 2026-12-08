@@ -35,6 +35,7 @@ from agent_runtime.ingestion.scan import NoScanner, ScanError
 from agent_runtime.queue.commands import Command, CommandQueue
 from agent_runtime.schemas.ingestion import ParsedDocument
 from agent_runtime.tools.citations import validate_doi
+from agent_runtime.observability import bind, configure_logging, continue_trace
 
 log = logging.getLogger("agent_runtime.ingestion")
 
@@ -102,6 +103,8 @@ class IngestionWorker:
     # ---- one command ------------------------------------------------------------------------------------------
 
     async def handle(self, command: Command) -> None:
+        continue_trace(command.traceparent)   # own task: this context belongs to this command (Ch.19.8)
+        bind(ingestionJobId=command.ingestion_job_id)
         if not command.supported("INGEST"):
             log.warning("dead-lettering unsupported command %s: %s", command.message_id, command.fields)
             await self.queue.dead_letter(command, "unsupported type or schema version")
@@ -119,6 +122,7 @@ class IngestionWorker:
         if claim is None:
             await self.queue.ack(command.message_id)
             return
+        bind(attemptNo=claim.attempt_no, projectId=claim.project_id)
         if await self.attempt(command, claim):
             await self.queue.ack(command.message_id)
 
@@ -291,6 +295,7 @@ async def serve() -> None:
     from agent_runtime.embeddings.factory import create_embedder
     from agent_runtime.ingestion.scan import create_scanner
     from agent_runtime.scholarly.factory import create_scholarly
+    from agent_runtime.resilience import configure as configure_breakers
     from agent_runtime.settings import get_settings
 
     settings = get_settings()
@@ -314,8 +319,16 @@ async def serve() -> None:
     log.info("ingestion worker %s reading %s as %s (parser %s, embeddings %s, scanner %s)", worker_id,
              settings.ingest_stream, settings.ingest_group, worker.parser, worker.embedder.model,
              settings.malware_scanner)
+    configure_breakers(settings.breaker_failures, settings.breaker_reset_s)
+    sandbox.configure(settings.parse_network_isolation)
+    log.info("parse sandbox network isolation: %s", sandbox.isolation_in_effect())
+    if settings.parse_network_isolation == "namespace" and not sandbox.namespace_available():
+        raise SystemExit("PARSE_NETWORK_ISOLATION=namespace but this host does not allow network namespaces")
+    presence = asyncio.create_task(queue.keep_alive(settings.presence_ttl_s, stop))
     try:
         await worker.run(stop)
+        stop.set()
+        await presence
         log.info("ingestion worker %s stopped", worker_id)
     finally:
         await client.aclose()
@@ -325,7 +338,8 @@ async def serve() -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from agent_runtime.settings import get_settings
+    configure_logging(get_settings().log_format)
     asyncio.run(serve())
 
 

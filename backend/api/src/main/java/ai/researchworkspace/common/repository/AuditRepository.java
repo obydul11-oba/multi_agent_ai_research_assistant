@@ -34,7 +34,8 @@ public class AuditRepository {
                 .param("targetId", e.targetId())
                 .param("outcome", e.outcome().name())
                 .param("detail", json.writeValueAsString(e.detail()))
-                .param("traceId", e.traceId())
+                .param("traceId", e.traceId() != null ? e.traceId()
+                        : ai.researchworkspace.common.domain.Trace.currentTraceId())
                 .query(Long.class)
                 .single();
     }
