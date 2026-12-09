@@ -32,7 +32,7 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 
 **Test suites (2026-12-09, Docker available):** Java 245 tests, 0 failures, 0 skipped
 (`cd backend/api && mvn -B clean test`); Python 296 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept; web 76 unit tests (`cd frontend && npm test`) and 14 Playwright journeys
+`uv run lint-imports`: 3 contracts kept; web 77 unit tests (`cd frontend && npm test`) and 14 Playwright journeys
 (`npm run e2e`, needs the API, runtime, agent worker and ingestion worker running).
 
 ## U00: Environment and repository bootstrap
@@ -1575,6 +1575,17 @@ docker compose --env-file .env.production -f infra/compose.prod.yaml --profile l
   rewrite. Not verified: Vercel itself (its proxy's handling of long event streams; the browser reconnects and the
   API replays missed events if it cuts them).
 
+## After U21: backend on the laptop behind a Cloudflare quick tunnel (2026-12-09)
+
+- `infra/compose.laptop.yaml`, `infra/caddy/Caddyfile.laptop`, `.env.laptop.example`, `scripts/laptop-backend.sh`,
+  `docs/runbooks/deploy-laptop-tunnel.md`. Web: active runs and their timelines are re-read every 4 s (quick tunnels
+  hold back server-sent events); a run seen finishing refreshes its lists and conversation.
+- Verified live through a real quick tunnel, with a production build of the web app using the tunnel as `API_ORIGIN`
+  and `S3_PUBLIC_ORIGIN`: `smoke-prod-stack.py` all checks pass except the two that expect email verification (off
+  by default in this layout); browser upload preflight from the Vercel origin allowed. Not verified: Vercel itself
+  with these settings.
+- Tests: web, run page notices a finished run without live events.
+
 ## After U21: backend on Render (2026-12-09)
 
 - `render.yaml`: rw-api (web, `1c-2g`), rw-runtime (private), rw-agent-worker and rw-ingestion-worker (workers,
@@ -1697,6 +1708,7 @@ docker compose --env-file .env.production -f infra/compose.prod.yaml --profile l
 | D100 | U21 | W3C `traceparent` from the request through the outbox command into the runtime's logs; `X-Trace-Id` response header; audit rows carry the trace id | Ch.26.1 asks for one trace across processes; no tracing backend is in the stack, so ids in logs and the audit log are the minimum that works without one |
 | D101 | U21 | Parse isolation: an empty network namespace when the host allows it (`PARSE_NETWORK_ISOLATION`), and in production the ingestion worker on a network with no internet route; its presigned URLs are signed for the internal storage host | Unprivileged `unshare` is refused on this host and inside containers; the network layout gives the isolation regardless |
 | D102 | after U21 | Optional layout with the web app on Vercel: the backend behind Caddy on an API host and a storage host (`compose.vercel.yaml`); the web app proxies `/api` and passes the visitor's address with a shared secret | Vercel cannot host the API, workers or data stores (long-running processes, queues); same-origin `/api` keeps the cookie, CSRF and SSE design of D69; the secret keeps per-IP limits (Ch.25.1) meaningful behind a shared platform |
+| D104 | after U21 | Free hosting without a card: web app on Vercel, backend on the developer's laptop (`infra/compose.laptop.yaml`) behind a Cloudflare quick tunnel; one public host for API and storage (Caddy routes `/api/*` and `/<bucket>/*`); `scripts/laptop-backend.sh` passes the random tunnel address to the API and, optionally, to Vercel; run pages re-read active runs every 4 s | The user has no card or budget; quick tunnels need no account or domain but give one random host per start and do not pass server-sent events |
 | D103 | after U21 | Backend on Render: `render.yaml` Blueprint (API web service, runtime private service, two workers, Postgres 18, Valkey with noeviction), files in an S3-compatible bucket (Cloudflare R2); the entrypoint derives JDBC/Redis/service URLs from Render's settings, the runtime image picks its process from `RW_PROCESS`, `/livez` and `/readyz` on the main port | The user chose Render for the backend; Render has no object storage and routes one port per service; no Render-specific code paths, so the Compose layouts keep working |
 | D96 | U20 | Agent form fields are labelled by their own title or name, never by a referenced type's title; a source picker for `allowed_source_ids` | A `$ref` enum showed as "Sectiontype"; source ids typed by hand would be unusable |
 

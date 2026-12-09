@@ -175,7 +175,8 @@ docker compose --env-file .env.production -f infra/compose.prod.yaml --profile l
 
 Web app on Vercel, backend on a Docker host: `infra/compose.vercel.yaml` and
 [deploy-vercel](docs/runbooks/deploy-vercel.md). Backend on Render instead: `render.yaml` and
-[deploy-render](docs/runbooks/deploy-render.md) (rehearse locally with `infra/render-sim.yaml`).
+[deploy-render](docs/runbooks/deploy-render.md) (rehearse locally with `infra/render-sim.yaml`). Free, no card: backend on your laptop behind a Cloudflare
+quick tunnel, `scripts/laptop-backend.sh` and [deploy-laptop-tunnel](docs/runbooks/deploy-laptop-tunnel.md).
 
 Runbooks: [deploy](docs/runbooks/deploy.md), [backup and restore](docs/runbooks/backup-restore.md),
 [debugging a run](docs/runbooks/debugging.md). Security: [risk register](docs/security/risk-register.md);

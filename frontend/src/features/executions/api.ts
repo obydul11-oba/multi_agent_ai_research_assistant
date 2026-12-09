@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, call } from "@/lib/api-client/client";
 import type { Execution } from "@/lib/api-client/types";
@@ -24,6 +25,12 @@ export function useExecutions(projectId: string, filters: ExecutionFilters = {})
   });
 }
 
+/**
+ * An active run is also re-read every few seconds: the live stream is the fast path, but some hosts in front of the
+ * API do not pass server-sent events on (a Cloudflare quick tunnel, docs/runbooks/deploy-laptop-tunnel.md).
+ */
+export const ACTIVE_POLL_MS = 4000;
+
 export function useExecution(executionId: string | undefined) {
   return useQuery({
     queryKey: keys.execution(executionId ?? ""),
@@ -31,18 +38,36 @@ export function useExecution(executionId: string | undefined) {
       params: { path: { executionId: executionId! } },
     })),
     enabled: !!executionId,
+    refetchInterval: (q) => (isActive(q.state.data?.status) ? ACTIVE_POLL_MS : false),
   });
 }
 
-/** Stored events and spend of a run; refreshed by the live stream while it runs. */
-export function useTimeline(executionId: string | undefined) {
+/** Stored events and spend of a run; refreshed by the live stream (and re-read while `active`) while it runs. */
+export function useTimeline(executionId: string | undefined, active = false) {
   return useQuery({
     queryKey: keys.timeline(executionId ?? ""),
     queryFn: () => call(api.GET("/api/v1/executions/{executionId}/timeline", {
       params: { path: { executionId: executionId! } },
     })),
     enabled: !!executionId,
+    refetchInterval: active ? ACTIVE_POLL_MS : false,
   });
+}
+
+/** When a run seen running is found finished (by the stream or a re-read): its lists and conversation moved too. */
+export function useRefreshWhenFinished(execution: Execution | undefined) {
+  const qc = useQueryClient();
+  const seenActive = useRef(false);
+  const status = execution?.status;
+  useEffect(() => {
+    if (isActive(status)) {
+      seenActive.current = true;
+    } else if (status && seenActive.current) {
+      seenActive.current = false;
+      if (execution?.projectId) void qc.invalidateQueries({ queryKey: ["project", execution.projectId, "executions"] });
+      if (execution?.conversationId) void qc.invalidateQueries({ queryKey: keys.messages(execution.conversationId) });
+    }
+  }, [status, execution?.projectId, execution?.conversationId, qc]);
 }
 
 /** After any change to a run: its project's lists and its conversation's messages may have moved too. */

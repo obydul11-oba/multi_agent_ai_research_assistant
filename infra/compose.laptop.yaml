@@ -1,0 +1,51 @@
+# Backend on this laptop, web app on Vercel, joined by a Cloudflare quick tunnel (D104,
+# docs/runbooks/deploy-laptop-tunnel.md). An override of compose.prod.yaml: same images, networks and secrets, without
+# the web container. Start it with scripts/laptop-backend.sh, not by hand: the tunnel's address is only known once it
+# runs, and the API needs it (TUNNEL_URL, the address of presigned upload and download links).
+#
+# One public address for everything (quick tunnels give one host each):
+#   https://<random>.trycloudflare.com/api/*        -> api (Vercel's /api rewrite points here: API_ORIGIN)
+#   https://<random>.trycloudflare.com/<bucket>/*   -> storage (presigned links: S3_PUBLIC_ENDPOINT, S3_PUBLIC_ORIGIN)
+# Everything else answers 404, /internal and /actuator included.
+services:
+  web:
+    # Not started: the pages come from Vercel.
+    profiles: [bundled-web]
+
+  storage:
+    # Reached only through the proxy (and the tunnel); no port on the laptop.
+    ports: !reset []
+
+  api:
+    environment:
+      S3_PUBLIC_ENDPOINT: ${TUNNEL_URL:-http://localhost:8090}
+      # The web app's proxy.ts sends the visitor's address with this secret (TrustedProxyFilter, D102).
+      RW_PROXY_SHARED_SECRET_FILE: /run/secrets/proxy_shared_secret
+    secrets: !override [postgres_password, runtime_db_password, s3_secret_key, core_api_key, core_api_pub,
+                        agent_runtime_pub, ci_publisher_pub, smtp_password, proxy_shared_secret]
+
+  proxy:
+    depends_on: !override [api, storage]
+    environment: !override
+      S3_BUCKET: ${S3_BUCKET:-research-workspace}
+    # Plain HTTP on the laptop only: the tunnel adds HTTPS. Handy for a local check: http://127.0.0.1:8090/api/...
+    ports: !override ["127.0.0.1:${LAPTOP_PROXY_PORT:-8090}:80"]
+    volumes: !override
+      - ./caddy/Caddyfile.laptop:/etc/caddy/Caddyfile:ro
+    networks: !override [edge, storage-public]
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0
+    # A quick tunnel: no Cloudflare account or domain; a new random address each time it starts. Not restarted
+    # automatically for that reason: scripts/laptop-backend.sh starts it and tells the API and Vercel the address.
+    command: ["tunnel", "--no-autoupdate", "--url", "http://proxy:80"]
+    networks: [edge]
+    restart: "no"
+
+  mailpit:
+    # Catches the emails (verification, password reset) unless real SMTP settings are given; UI on 127.0.0.1:8026.
+    profiles: !reset []
+    ports: !override ["127.0.0.1:${LAPTOP_MAILPIT_PORT:-8026}:8025"]
+
+secrets:
+  proxy_shared_secret: {file: "${SECRETS_DIR:-../.secrets/prod}/proxy_shared_secret"}

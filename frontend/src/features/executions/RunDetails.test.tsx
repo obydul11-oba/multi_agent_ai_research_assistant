@@ -56,6 +56,14 @@ describe("RunDetails", () => {
     expect(seen.find((s) => s.path.endsWith("/resume"))?.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it("notices a finished run by re-reading it when no live event arrives", async () => {
+    let reads = 0;
+    setup({}, { "GET /api/v1/executions/e1": () => json(200, { ...RUN, status: ++reads < 2 ? "RUNNING" : "COMPLETED" }) });
+    renderWithClient(<RunDetails executionId="e1" editable />);
+    expect(await screen.findByText("Running")).toBeInTheDocument();
+    expect(await screen.findByText("Completed", {}, { timeout: 6000 })).toBeInTheDocument();
+  }, 10000);
+
   it("offers no controls to a viewer", async () => {
     setup({ status: "WAITING_FOR_USER", pendingQuestion: { question: "Which crop?" } });
     renderWithClient(<RunDetails executionId="e1" editable={false} />);

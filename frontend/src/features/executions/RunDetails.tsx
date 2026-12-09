@@ -13,7 +13,7 @@ import { keys } from "@/lib/query";
 import { useExecutionEvents, type StageEvent } from "@/lib/sse/useExecutionEvents";
 import { useAgentName } from "@/features/agents/api";
 import { workspaceHref } from "@/features/conversations/api";
-import { useAnswerExecution, useCancelExecution, useExecution, useResumeExecution, useTimeline } from "./api";
+import { useAnswerExecution, useCancelExecution, useExecution, useRefreshWhenFinished, useResumeExecution, useTimeline } from "./api";
 import { ExecutionTimeline } from "./ExecutionTimeline";
 import { formatCost, isActive, stageLabel } from "./status";
 import { StatusBadge } from "./StatusBadge";
@@ -30,7 +30,7 @@ export function RunDetails({ executionId, editable, onResumed, showConversationL
   compact?: boolean;
 }) {
   const run = useExecution(executionId);
-  const timeline = useTimeline(executionId);
+  const timeline = useTimeline(executionId, isActive(run.data?.status));
   const agentName = useAgentName();
   const stage = useQuery<StageEvent | null>({
     queryKey: keys.stage(executionId),
@@ -39,6 +39,7 @@ export function RunDetails({ executionId, editable, onResumed, showConversationL
     enabled: false,
   });
   useExecutionEvents(isActive(run.data?.status) ? executionId : undefined);
+  useRefreshWhenFinished(run.data);
 
   if (run.isPending) return <Loading label="Loading the run…" />;
   if (run.isError) return <Alert tone="error" title="The run could not be loaded">{describe(run.error)}</Alert>;

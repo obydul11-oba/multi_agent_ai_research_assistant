@@ -1,0 +1,36 @@
+# Reverse proxy of the laptop backend behind a Cloudflare quick tunnel (infra/compose.laptop.yaml, D104). One site
+# for both the API and object storage, told apart by path, because a quick tunnel has one host name. Plain HTTP:
+# the tunnel terminates HTTPS.
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	header {
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# A16: the service-to-service API, actuator and the API description never leave the private network.
+	@private path /internal /internal/* /actuator /actuator/* /v3/api-docs /v3/api-docs/*
+	respond @private 404
+
+	handle /api/* {
+		reverse_proxy api:8080 {
+			# Server-sent events: deliver each event at once (quick tunnels may still hold them back).
+			flush_interval -1
+		}
+	}
+
+	# Presigned uploads and downloads (path-style URLs). The Host header is passed on unchanged: the links are
+	# signed for the tunnel's host name.
+	handle /{$S3_BUCKET}/* {
+		reverse_proxy storage:8333
+	}
+
+	# Pages are served by Vercel, not here.
+	handle {
+		respond 404
+	}
+}
