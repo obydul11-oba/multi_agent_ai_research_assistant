@@ -30,9 +30,9 @@ Toolchain: `source scripts/env.sh` before any Java/Maven/uv command.
 | U20 | Agents: Academic Writing and Critical Reviewer | DONE |
 | U21 | Hardening and production readiness | DONE |
 
-**Test suites (2026-12-08, Docker available):** Java 241 tests, 0 failures, 0 skipped
+**Test suites (2026-12-09, Docker available):** Java 244 tests, 0 failures, 0 skipped
 (`cd backend/api && mvn -B clean test`); Python 296 passed (`cd backend/agent-runtime && uv run pytest`);
-`uv run lint-imports`: 3 contracts kept; web 72 unit tests (`cd frontend && npm test`) and 14 Playwright journeys
+`uv run lint-imports`: 3 contracts kept; web 76 unit tests (`cd frontend && npm test`) and 14 Playwright journeys
 (`npm run e2e`, needs the API, runtime, agent worker and ingestion worker running).
 
 ## U00: Environment and repository bootstrap
@@ -1556,6 +1556,25 @@ docker compose --env-file .env.production -f infra/compose.prod.yaml --profile l
 
 **Next unit**: none. U00-U21 are complete.
 
+## After U21: deployment with the web app on Vercel (2026-12-09)
+
+- Web app (`frontend/`) ready for Vercel: `vercel.json`, `engines`, `.env.vercel.example`; `proxy.ts` passes the
+  visitor's address with a shared secret on `/api` requests and always drops X-RW-* headers sent by browsers; the
+  pages set CSP and HSTS themselves when `S3_PUBLIC_ORIGIN` is set (no Caddy in front).
+- API: `TrustedProxyFilter` takes the client address from `X-RW-Client-IP` only with the right `X-RW-Proxy-Secret`
+  (`RW_PROXY_SHARED_SECRET`), and only an IP literal.
+- Backend host: `infra/compose.vercel.yaml` (override of `compose.prod.yaml`: no web container; Caddy with
+  `Caddyfile.backend` serves the API host and the storage host), `proxy_shared_secret` in `prod-secrets.sh`.
+- Runbook `docs/runbooks/deploy-vercel.md`; `smoke-prod-stack.py` takes `SMOKE_ENV_FILE`, `SMOKE_COMPOSE_FILES`
+  and `SMOKE_FORWARDED_IP_CHECK`.
+- Tests: Java `TrustedProxyFilterTest` (3), web `apiHeaders.test.ts` (4).
+- Verified live: backend from both Compose files, the web app as a production build (`next start`) with the Vercel
+  variables in Vercel's place: `smoke-prod-stack.py` through the web server 26/26 (headers, private paths, email
+  verification, upload through the storage host, document READY, agent run, sign-in limit per visitor, a forged
+  address ignored, no internet for the ingestion worker); run events stream as `text/event-stream` through the
+  rewrite. Not verified: Vercel itself (its proxy's handling of long event streams; the browser reconnects and the
+  API replays missed events if it cuts them).
+
 ## Deviations (from blueprint or master prompt)
 
 | # | Unit | Deviation | Reason |
@@ -1660,6 +1679,7 @@ docker compose --env-file .env.production -f infra/compose.prod.yaml --profile l
 | D99 | U21 | Production: Caddy in front (blocks `/internal`, `/actuator`, `/v3/api-docs`), forwarded headers trusted from private addresses, management on port 8081, API description off | Decides A8, A16, A88 with the proxy Ch.30.1 places in front |
 | D100 | U21 | W3C `traceparent` from the request through the outbox command into the runtime's logs; `X-Trace-Id` response header; audit rows carry the trace id | Ch.26.1 asks for one trace across processes; no tracing backend is in the stack, so ids in logs and the audit log are the minimum that works without one |
 | D101 | U21 | Parse isolation: an empty network namespace when the host allows it (`PARSE_NETWORK_ISOLATION`), and in production the ingestion worker on a network with no internet route; its presigned URLs are signed for the internal storage host | Unprivileged `unshare` is refused on this host and inside containers; the network layout gives the isolation regardless |
+| D102 | after U21 | Optional layout with the web app on Vercel: the backend behind Caddy on an API host and a storage host (`compose.vercel.yaml`); the web app proxies `/api` and passes the visitor's address with a shared secret | Vercel cannot host the API, workers or data stores (long-running processes, queues); same-origin `/api` keeps the cookie, CSRF and SSE design of D69; the secret keeps per-IP limits (Ch.25.1) meaningful behind a shared platform |
 | D96 | U20 | Agent form fields are labelled by their own title or name, never by a referenced type's title; a source picker for `allowed_source_ids` | A `$ref` enum showed as "Sectiontype"; source ids typed by hand would be unusable |
 
 ## Assumptions
@@ -1866,4 +1886,7 @@ Found during the first full read (details in the analysis of 2026-12-07):
 - Not done in U21: fuzzing the PDF parser with a malformed-file corpus, signing images and pinning base images by
   digest, and a tracing backend (trace ids are in logs and the audit log only).
 - The labels of the 128 new recommendation requests are mine; have a second person check them.
+- With the web app on Vercel, live run events go through Vercel's rewrite; whether long streams are cut there is
+  untested (reconnect and replay cover it). Preview deployments cannot upload or confirm accounts against the
+  production backend (storage CORS and emailed links name the production address).
 - Images are built without BuildKit (none on this host), so builds have no dependency cache mounts and take longer.

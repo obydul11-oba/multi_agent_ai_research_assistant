@@ -50,6 +50,10 @@ server:
     include-message: never
 
 rw:
+  # D102: a web front end on another network (e.g. Vercel) sends the visitor's address with this shared secret
+  # (TrustedProxyFilter). Blank = the X-RW-* headers are ignored.
+  proxy:
+    shared-secret: ${RW_PROXY_SHARED_SECRET:}
   internal:
     auth:
       # ES256 public keys (PEM) of services allowed to call /internal/** (Ch.19.6). Blank = that issuer is refused.

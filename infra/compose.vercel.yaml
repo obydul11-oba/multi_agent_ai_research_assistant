@@ -1,0 +1,35 @@
+# Backend only, for a web app hosted on Vercel (D102, docs/runbooks/deploy-vercel.md). An override of
+# compose.prod.yaml: same images, networks and secrets, without the web container; Caddy serves the API host and the
+# storage host instead of the whole site.
+#   docker compose --env-file .env.production -f infra/compose.prod.yaml -f infra/compose.vercel.yaml up -d --build
+# Needs in .env.production: API_SITE, STORAGE_SITE, S3_PUBLIC_ENDPOINT=https://<STORAGE_SITE>,
+# WEB_BASE_URL=https://<your Vercel domain>; and the secret file proxy_shared_secret (scripts/prod-secrets.sh).
+services:
+  web:
+    # Not started: the pages come from Vercel. (`--profile bundled-web` would start it anyway.)
+    profiles: [bundled-web]
+
+  api:
+    environment:
+      # The web app's proxy.ts sends the visitor's address with this secret (TrustedProxyFilter).
+      RW_PROXY_SHARED_SECRET_FILE: /run/secrets/proxy_shared_secret
+      # Browsers upload from the Vercel origin straight to storage.
+      S3_CORS_ORIGINS: ${WEB_BASE_URL}
+    secrets: !override [postgres_password, runtime_db_password, s3_secret_key, core_api_key, core_api_pub,
+                        agent_runtime_pub, ci_publisher_pub, smtp_password, proxy_shared_secret]
+
+  proxy:
+    depends_on: !override [api, storage]
+    environment: !override
+      API_SITE: ${API_SITE:-:80}
+      STORAGE_SITE: ${STORAGE_SITE:-:8334}
+    ports:
+      - "${PROXY_STORAGE_PORT:-8334}:8334"
+    volumes: !override
+      - ./caddy/Caddyfile.backend:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    # edge: the API; storage-public: object storage (its only other member).
+    networks: !override [edge, storage-public]
+
+secrets:
+  proxy_shared_secret: {file: "${SECRETS_DIR:-../.secrets/prod}/proxy_shared_secret"}

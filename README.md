@@ -173,6 +173,9 @@ docker compose --env-file .env.production -f infra/compose.prod.yaml --profile l
 (cd backend/agent-runtime && uv run python ../../scripts/smoke-prod-stack.py)        # http://localhost:8088
 ```
 
+Web app on Vercel, backend on a Docker host: `infra/compose.vercel.yaml` and
+[deploy-vercel](docs/runbooks/deploy-vercel.md).
+
 Runbooks: [deploy](docs/runbooks/deploy.md), [backup and restore](docs/runbooks/backup-restore.md),
 [debugging a run](docs/runbooks/debugging.md). Security: [risk register](docs/security/risk-register.md);
 accessibility: [manual audit](docs/accessibility/manual-audit.md). CI: `.github/workflows/ci.yml`.

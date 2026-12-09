@@ -9,7 +9,7 @@ mkdir -p "$dir"
 chmod 700 "$dir"
 [ -f .secrets/core-api.key.pem ] || scripts/gen-dev-keys.sh
 rand() { head -c 24 /dev/urandom | base64 | tr -d '/+=' ; }
-for f in postgres_password runtime_db_password s3_secret_key; do
+for f in postgres_password runtime_db_password s3_secret_key proxy_shared_secret; do
   [ -s "$dir/$f" ] || rand > "$dir/$f"
 done
 [ -f "$dir/smtp_password" ] || : > "$dir/smtp_password"

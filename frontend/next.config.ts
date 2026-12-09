@@ -7,6 +7,27 @@ import type { NextConfig } from "next";
  */
 const API_ORIGIN = process.env.API_ORIGIN ?? "http://localhost:8080";
 
+/**
+ * Hosted without the Caddy proxy in front (Vercel, D102), the pages carry the Content-Security-Policy and HSTS
+ * themselves: set S3_PUBLIC_ORIGIN (the storage host browsers upload to) for the production build. Behind Caddy
+ * (infra/compose.prod.yaml) it stays unset and Caddy sets the same policy. Same policy and reason as
+ * infra/caddy/Caddyfile ('unsafe-inline' scripts: A112).
+ */
+const S3_PUBLIC_ORIGIN = process.env.S3_PUBLIC_ORIGIN;
+const STANDALONE_SECURITY = process.env.NODE_ENV === "production" && Boolean(S3_PUBLIC_ORIGIN);
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  `connect-src 'self' ${S3_PUBLIC_ORIGIN ?? ""}`.trim(),
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join("; ");
+
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
@@ -21,7 +42,7 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  /** Ch.25.1 headers for every page; the Content-Security-Policy and HSTS are set by the proxy (infra/caddy). */
+  /** Ch.25.1 headers for every page; CSP and HSTS here only when hosted without Caddy (see STANDALONE_SECURITY). */
   async headers() {
     return [{
       source: "/:path*",
@@ -30,6 +51,10 @@ const nextConfig: NextConfig = {
         { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         { key: "X-Frame-Options", value: "DENY" },
         { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+        ...(STANDALONE_SECURITY ? [
+          { key: "Content-Security-Policy", value: CSP },
+          { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+        ] : []),
       ],
     }];
   },

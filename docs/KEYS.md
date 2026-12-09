@@ -59,6 +59,9 @@ All values live in `.env` (git-ignored). `.env.example` lists every variable wit
 | `PARSE_NETWORK_ISOLATION` | No (`auto`) | U21 | `auto`: parse each PDF in an empty network namespace when the host permits unprivileged `unshare`, else proxy and offline settings only; `namespace`: refuse to start without it; `none`. In production the ingestion worker is also on a network with no internet route (D101). |
 | `CHECKPOINT_RETENTION_DAYS` | No (37) | U21 | Checkpoint threads whose newest write is older are deleted hourly by the agent worker (D98). |
 | `BREAKER_FAILURES`, `BREAKER_RESET_S` | No (5, 30) | U21 | Per-provider circuit breaker for scholarly and dataset sources: opens after this many consecutive failures, retries after this many seconds (Ch.26.2). |
+| `RW_PROXY_SHARED_SECRET` (API) and `RW_PROXY_SECRET` (web app) | Only with the web app on Vercel | D102 | The same random value on both sides (`openssl rand -base64 32`; `scripts/prod-secrets.sh` writes `proxy_shared_secret`). The web app's `proxy.ts` sends each visitor's address with it, so the API's per-IP limits count visitors, not Vercel's servers. Blank on the API = ignored. Never a `NEXT_PUBLIC_` variable. |
+| `API_ORIGIN`, `S3_PUBLIC_ORIGIN` (web app) | On Vercel | D102 | The backend's public API host and storage host (`https://api.example.org`, `https://files.example.org`). Read at build time. `S3_PUBLIC_ORIGIN` also turns on the pages' CSP and HSTS headers. See `frontend/.env.vercel.example`. |
+| `API_SITE`, `STORAGE_SITE` | With `infra/compose.vercel.yaml` | D102 | Host names Caddy serves on the backend host (automatic HTTPS). |
 | `*_FILE` (e.g. `POSTGRES_PASSWORD_FILE`, `S3_SECRET_KEY_FILE`, `ANTHROPIC_API_KEY_FILE`) | Production | U21 | The container entrypoint reads the named file into the variable without `_FILE`: secrets stay Docker secrets, never environment values in compose files or images. |
 
 ## Production secrets (infra/compose.prod.yaml)
@@ -71,6 +74,7 @@ run. In a real deployment create them in your secret manager, one set per enviro
 |---|---|---|
 | `postgres_password`, `runtime_db_password` | Database owner and checkpoint-role passwords | Generate (24+ random bytes). |
 | `runtime_database_url` | `postgresql://rw_runtime:<password>@postgres:5432/<db>` | Built from the above. |
+| `proxy_shared_secret` | Shared secret between the Vercel web app and the API (D102) | Generate; the same value goes into the Vercel variable `RW_PROXY_SECRET`. |
 | `s3_secret_key` | Object storage secret (with `S3_ACCESS_KEY`) | Generate, or your object store's key limited to the bucket. |
 | `smtp_password` | SMTP relay password | Your mail provider. Empty for Mailpit. |
 | `anthropic_api_key` | Model key | Claude Console → API keys. Empty with `LLM_PROVIDER=fake`. |

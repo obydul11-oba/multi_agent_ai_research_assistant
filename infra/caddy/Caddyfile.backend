@@ -1,0 +1,43 @@
+# Reverse proxy of the backend when the web app is hosted elsewhere (Vercel, D102; infra/compose.vercel.yaml).
+# Two sites, each with automatic HTTPS when given a host name:
+#   API_SITE      the API host the web app's /api rewrite points to (API_ORIGIN in Vercel)
+#   STORAGE_SITE  the object-storage host browsers upload to and download from (presigned URLs, S3_PUBLIC_ENDPOINT)
+# Locally, ports instead of host names (":80", ":8334") give plain HTTP for a test.
+{
+	admin off
+}
+
+{$API_SITE::80} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	# A16: the service-to-service API, actuator and the API description never leave the private network.
+	@private path /internal /internal/* /actuator /actuator/* /v3/api-docs /v3/api-docs/*
+	respond @private 404
+
+	handle /api/* {
+		reverse_proxy api:8080 {
+			# Server-sent events: deliver each event at once.
+			flush_interval -1
+		}
+	}
+
+	# Pages are served by the web host, not here.
+	handle {
+		respond 404
+	}
+}
+
+{$STORAGE_SITE::8334} {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	# The Host header is passed on unchanged: presigned URLs are signed for this host.
+	reverse_proxy storage:8333
+}

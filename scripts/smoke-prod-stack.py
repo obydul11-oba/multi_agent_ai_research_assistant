@@ -9,6 +9,7 @@ READY through the internal presigned URLs; an agent run completes; the ingestion
 while the agent worker has; every process healthy."""
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -25,7 +26,11 @@ from pdfgen import build_pdf  # noqa: E402
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8088"
 MAILPIT = "http://localhost:8025"
-COMPOSE = ["docker", "compose", "--env-file", str(ROOT / ".env.production"), "-f", str(ROOT / "infra/compose.prod.yaml")]
+# SMOKE_ENV_FILE and SMOKE_COMPOSE_FILES (colon separated) select another layout, e.g. the Vercel backend:
+#   SMOKE_COMPOSE_FILES=infra/compose.prod.yaml:infra/compose.vercel.yaml ... smoke-prod-stack.py http://localhost:3000
+COMPOSE = ["docker", "compose", "--env-file", os.environ.get("SMOKE_ENV_FILE", str(ROOT / ".env.production"))]
+for _f in os.environ.get("SMOKE_COMPOSE_FILES", "infra/compose.prod.yaml").split(":"):
+    COMPOSE += ["-f", str(ROOT / _f)]
 failures = []
 
 
@@ -145,6 +150,21 @@ for _ in range(180):
     time.sleep(1)
 check("agent run COMPLETED", view["status"] == "COMPLETED", f"{view['status']} {view.get('error')}")
 
+# ---- web app on another host (Vercel layout, D102): limits per visitor, not per web server ------------------------
+if os.environ.get("SMOKE_FORWARDED_IP_CHECK"):
+    # The test plays the platform: it sets x-forwarded-for as Vercel does; the web app's proxy passes it with the
+    # shared secret, the API counts sign-in failures per visitor.
+    visitor = f"203.0.113.{uuid.uuid4().int % 200 + 1}"
+    codes = [http("POST", BASE + "/api/v1/auth/login", {"email": f"x{i}@example.org", "password": "wrong password!!"},
+                  {"X-Forwarded-For": visitor})[0] for i in range(31)]
+    other = http("POST", BASE + "/api/v1/auth/login", {"email": "y@example.org", "password": "wrong password!!"},
+                 {"X-Forwarded-For": "198.51.100.9"})[0]
+    check("sign-in limit counted per visitor through the web app", codes[-1] == 429 and other == 401,
+          f"{codes[-1]} {other}")
+    forged = http("POST", BASE + "/api/v1/auth/login", {"email": "z@example.org", "password": "wrong password!!"},
+                  {"X-Forwarded-For": "198.51.100.10", "X-RW-Client-IP": visitor, "X-RW-Proxy-Secret": "guess"})[0]
+    check("a browser cannot pick its own counted address", forged == 401, str(forged))
+
 # ---- network layout and health ---------------------------------------------------------------------------------------
 PROBE = ("import socket,sys\ntry:\n socket.create_connection(('1.1.1.1',443),timeout=5); print('OPEN')\n"
          "except OSError as e:\n print('BLOCKED', e)")
@@ -155,7 +175,7 @@ check("agent worker can (providers)", r.stdout.startswith("OPEN"), (r.stdout + r
 r = compose("ps", "--format", "json")
 rows = [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
 unhealthy = [x["Service"] for x in rows if x.get("Health") not in ("", "healthy")]
-check("every container with a health check is healthy", not unhealthy and len(rows) >= 9,
+check("every container with a health check is healthy", not unhealthy and len(rows) >= 8,
       f"{len(rows)} containers, unhealthy: {unhealthy}")
 
 print("\nALL PASSED" if not failures else f"\n{len(failures)} FAILED: {failures}")
