@@ -1,7 +1,7 @@
 # Core API (Spring Boot, Java 25). Build context: the repository root.
 #   docker build -f infra/docker/api.Dockerfile -t rw-api .
 # Pin base images by digest in a real deployment (Ch.30.3); the tags here are the reviewed versions.
-FROM maven:3.9-eclipse-temurin-25 AS build
+FROM maven:3.10.0-eclipse-temurin-27 AS build
 WORKDIR /src
 COPY backend/api/pom.xml backend/api/pom.xml
 RUN mvn -B -q -f backend/api/pom.xml dependency:go-offline || true
