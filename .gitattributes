@@ -1,0 +1,2 @@
+# Shell scripts must keep Unix line endings, also when cloned on Windows (bash in Git Bash, WSL and containers).
+*.sh text eol=lf

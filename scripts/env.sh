@@ -1,10 +1,16 @@
 # Source this file to put the project toolchain on PATH:
 #   source scripts/env.sh
-# Toolchain lives in the user's home (installed in U00, no sudo needed):
-#   JDK 25 (Temurin) -> ~/.local/opt/jdk, Maven -> ~/.local/opt/maven, uv -> ~/.local/bin
-export JAVA_HOME="${JAVA_HOME_OVERRIDE:-$HOME/.local/opt/jdk}"
-export MAVEN_HOME="$HOME/.local/opt/maven"
-case ":$PATH:" in
-  *":$JAVA_HOME/bin:"*) ;;
-  *) export PATH="$JAVA_HOME/bin:$MAVEN_HOME/bin:$HOME/.local/bin:$PATH" ;;
-esac
+# Uses the toolchain in the user's home when it is there (JDK 25 in ~/.local/opt/jdk, Maven in ~/.local/opt/maven,
+# uv in ~/.local/bin; installed without sudo in U00); otherwise the java, mvn and uv already on PATH.
+if [ -n "${JAVA_HOME_OVERRIDE:-}" ]; then
+  export JAVA_HOME="$JAVA_HOME_OVERRIDE"
+elif [ -d "$HOME/.local/opt/jdk" ]; then
+  export JAVA_HOME="$HOME/.local/opt/jdk"
+fi
+for dir in "${JAVA_HOME:+$JAVA_HOME/bin}" "$HOME/.local/opt/maven/bin" "$HOME/.local/bin"; do
+  [ -n "$dir" ] && [ -d "$dir" ] || continue
+  case ":$PATH:" in
+    *":$dir:"*) ;;
+    *) export PATH="$dir:$PATH" ;;
+  esac
+done

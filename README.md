@@ -1,193 +1,144 @@
 # Multi-Agent AI Research Workspace
 
-A web workspace where a researcher creates projects, uploads papers, receives explained agent recommendations,
-and runs specialised AI agents, one approved run at a time, against a shared, traceable body of project knowledge.
+A web application for researchers. You create a project, upload papers and data, describe what you want to do, and
+the app recommends which of its nine specialised AI agents fits the task. Each agent runs only after you approve it,
+and every claim it makes is labelled and linked to the exact passage in your documents that supports it.
 
-The design is fixed by the blueprint in [`docs/architecture/blueprint-v1.0.pdf`](docs/architecture/blueprint-v1.0.pdf).
-[`SPEC_INDEX.md`](SPEC_INDEX.md) maps each build unit to the chapters it implements;
-[`PROGRESS.md`](PROGRESS.md) tracks status, run commands, deviations and assumptions.
+The whole project runs on your own computer. You do not need a cloud account, a paid server or an AI API key: without
+a key, a built-in test model gives placeholder answers so you can try every screen for free (see Step 4).
 
-## Layout
+## What you need
 
-```
-frontend/                 Next.js web app (blueprint apps/web)
-backend/api/              Spring Boot modular monolith, system of record (apps/api)
-backend/agent-runtime/    Python runtime: agents, tools, ingestion (apps/agent-runtime)
-db/migration/             Flyway scripts
-contracts/                OpenAPI, stream message schemas, capability vocabulary
-infra/                    Docker Compose, Dockerfiles, observability
-evals/                    Labelled evaluation sets and runners
-docs/                     Blueprint, ADRs, runbooks, KEYS.md
-scripts/                  Developer scripts
-```
+| Tool | Version | Check with | Download |
+|---|---|---|---|
+| Git | any recent | `git --version` | https://git-scm.com/downloads |
+| Docker | Docker Desktop (Windows, macOS) or Docker Engine with Compose (Linux) | `docker compose version` | https://docs.docker.com/get-docker/ |
 
-## Prerequisites
+That is all. Java, Python, Node.js and the databases run inside Docker.
 
-| Tool | Version | Notes |
-|---|---|---|
-| JDK | 25 (Temurin) | Installed in `~/.local/opt/jdk` by U00 |
-| Maven | 3.9+ | `~/.local/opt/maven` |
-| Python | 3.12+ via uv | `~/.local/bin/uv` |
-| Node.js / npm | current | system install |
-| Docker Engine + Compose plugin | current | needs sudo to install; see below |
+- Give Docker at least **4 GB of memory** (Docker Desktop → Settings → Resources) and keep about **15 GB of disk** free.
+- **Windows:** run the commands below in **Git Bash** (installed with Git) or in WSL, not in PowerShell or Command
+  Prompt: the start script is a bash script. Start Docker Desktop before you begin.
+
+## Step 1: Download the project
 
 ```bash
-source scripts/env.sh        # put JDK, Maven and uv on PATH for this shell
-scripts/check-env.sh         # verify everything is installed
+git clone https://github.com/obydul11-oba/multi_agent_ai_research_assistant.git
+cd multi_agent_ai_research_assistant
 ```
 
-Installing Docker on Ubuntu (once, needs your password):
+No Git? On the GitHub page click **Code → Download ZIP**, unzip it and open a terminal (Git Bash on Windows) in the
+unzipped folder.
+
+## Step 2: Start the app
 
 ```bash
-sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
-sudo usermod -aG docker "$USER"    # then log out and back in, or reboot (Ubuntu 26.04 ships no newgrp/sg)
+scripts/docker-local.sh up
 ```
 
-## Local infrastructure
+The first start builds everything and takes several minutes (it downloads a few GB). Later starts take about a
+minute. When it finishes you see:
+
+```
+The app is running.
+  Open the app : http://localhost:8088
+  Emails       : http://localhost:8025   (Mailpit: the account confirmation link arrives here)
+```
+
+The script creates its settings file (`.env.production`) and random passwords (`.secrets/prod/`) on the first run.
+Both stay on your computer and are never committed to Git.
+
+## Step 3: Create an account and try it
+
+1. Open **http://localhost:8088** and sign up.
+2. Open **http://localhost:8025**. This is Mailpit, a local inbox that catches the app's emails; nothing is really
+   sent. Open the confirmation email and click the link.
+3. Sign in, create a project and upload a PDF paper on its **Documents** page.
+4. Go to **Ask**, describe what you want in plain words and start one of the recommended agents.
+
+## Step 4 (optional): Connect a real AI model
+
+Without a key the app uses a built-in test model: every screen works, agents finish their runs and the results show
+how the app works, but the answers are placeholders. For real analysis with Claude:
+
+1. Create an API key in the Claude Console: https://console.anthropic.com/ (billed per use, separately from a Claude
+   subscription).
+2. Put the key, and nothing else, in the file `.secrets/prod/anthropic_api_key`.
+3. In `.env.production` change `LLM_PROVIDER=fake` to `LLM_PROVIDER=anthropic`.
+4. Run `scripts/docker-local.sh up` again.
+
+Real paper and dataset search: set `SCHOLARLY_PROVIDER=live` (OpenAlex and Crossref) and `DATASET_PROVIDER=live`
+(DataCite, Zenodo, Hugging Face) in `.env.production`. They need no key, only an internet connection. Other model
+providers (any OpenAI-compatible server such as Ollama) and every other setting: [docs/KEYS.md](docs/KEYS.md).
+
+## Running it again later
 
 ```bash
-scripts/dev-up.sh            # creates .env from .env.example if missing; starts Postgres+pgvector, Redis, SeaweedFS
-scripts/smoke-infra.sh       # proves pgvector, Redis Streams and S3 storage work
-scripts/dev-down.sh          # stop (add --wipe to delete all local data)
+scripts/docker-local.sh up       # start
+scripts/docker-local.sh status   # what is running
+scripts/docker-local.sh down     # stop; your projects and documents are kept
+scripts/docker-local.sh wipe     # stop and delete all data, to start fresh
 ```
 
-| Service | Address (localhost only) |
+After `git pull`, `up` rebuilds whatever changed.
+
+## How to use it
+
+- **Projects:** create one per research topic.
+- **Documents:** upload PDF papers (text-based) and CSV data files. Papers are split into passages the agents can quote.
+- **Ask:** describe your goal; the app recommends agents, explains why and suggests an order.
+- **Agent workspace:** check the pre-filled form and start the run. Progress, tool calls and any question the agent
+  asks you appear as it works.
+- **Results:** claims are labelled **Supported**, **AI interpretation**, **Hypothesis** or **Unverified**. Click a
+  quote to see the passage and page it came from. Export a result as Markdown.
+- **Knowledge:** approve or reject findings and sources. Other agents only build on what you approved.
+
+## The nine agents
+
+| Agent | What it does |
 |---|---|
-| PostgreSQL 18 + pgvector 0.8.7 | `localhost:5432` |
-| Redis 8 | `localhost:6379` |
-| SeaweedFS S3 API | `http://localhost:8333` |
-| Mailpit (account emails with `MAIL_PROVIDER=smtp`) | UI `http://localhost:8025`, SMTP `localhost:1025` |
+| Research Discovery | Searches for papers (OpenAlex, Crossref) and adds them as candidate sources |
+| Literature Review | Per-paper summaries, a comparison matrix and a synthesis with quotes |
+| Research Gap Analysis | Finds gaps, marking which are backed by evidence and which are speculative |
+| Research Question & Hypothesis | Sharpens questions and proposes testable hypotheses |
+| Research Methodology | Recommends a study design, alternatives with trade-offs, and ethics flags |
+| Dataset Discovery | Searches DataCite, Zenodo and Hugging Face; copies licences or marks them unknown |
+| Statistical & Experimental Analysis | Picks a test and computes it on your CSV with a built-in statistics tool |
+| Academic Writing | Drafts or revises sections, citing only your project's sources and marking what needs one |
+| Critical Research Reviewer | Gives located, constructive feedback on a draft or paper and checks its citations |
 
-Publish the agent and tool catalog to a running API (validates offline first; idempotent):
+## Troubleshooting
 
-```bash
-scripts/run-api.sh                      # terminal 1 (creates dev service keys in .secrets/ on first run)
-scripts/publish-catalog.sh --activate   # terminal 2
+| Problem | Fix |
+|---|---|
+| `Docker is not running` | Start Docker Desktop (Windows, macOS) or `sudo systemctl start docker` (Linux) and run the command again |
+| `permission denied` on Linux | Add yourself to the docker group: `sudo usermod -aG docker $USER`, then log out and back in |
+| `bad interpreter` or `$'\r': command not found` (Windows) | The scripts got Windows line endings: run `git config --global core.autocrlf input`, delete the folder and clone again |
+| `scripts/docker-local.sh: Permission denied` | Run it as `bash scripts/docker-local.sh up` |
+| A port is already in use (8088, 8025 or 8333) | Stop the program using it, or change `PROXY_HTTP_PORT` / `S3_PORT` in `.env.production` |
+| The build fails or a container keeps restarting | Give Docker more memory (at least 4 GB), then `scripts/docker-local.sh up` again; see the logs with `docker compose --env-file .env.production -f infra/compose.prod.yaml logs api` |
+| No confirmation email | Open http://localhost:8025: emails never leave your computer |
+| Agent answers are placeholders | No AI key is set; see Step 4 |
+| An uploaded PDF has little or no text | It is a scanned image; text recognition (OCR) is not supported |
+
+## For developers
+
+Run each part from source with hot reload (needs JDK 25, Maven 3.9+, Python 3.12 with uv, Node.js 22+ and Docker),
+run the tests, and see the architecture and design decisions: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md),
+[PROGRESS.md](PROGRESS.md) and the blueprint in [docs/architecture/](docs/architecture/).
+
+Put it online: web app on Vercel with the backend on your laptop through a free Cloudflare tunnel
+([guide](docs/runbooks/deploy-laptop-tunnel.md)), on a server ([guide](docs/runbooks/deploy-vercel.md)), or on
+Render ([guide](docs/runbooks/deploy-render.md)).
+
+## Project layout
+
 ```
-
-Ask for agent recommendations (Workflow B): with the API and `scripts/run-runtime.sh` running and the catalog
-activated, `scripts/smoke-recommendations.py` ranks agents for a sample request. Without the runtime the API falls
-back to keyword rules (`--fallback`).
-
-Upload a document (Workflow A, steps 1-3): with the API running, `scripts/smoke-documents.py` registers a PDF, PUTs
-it straight to object storage through the presigned URL, completes it (the API checks size, `%PDF` bytes and
-SHA-256, then queues an INGEST command on `rw:ingestion-commands`), reads it back, deletes it and waits for the purge.
-
-Process uploads into searchable chunks (Workflow A, steps 4-6): with the API running,
-
-```bash
-scripts/fetch-models.sh                 # once, optional: Docling and its models (~0.9 GB); else pypdf is used
-scripts/run-ingestion-worker.sh         # terminal 2: reads rw:ingestion-commands, parses, chunks, embeds
-(cd backend/agent-runtime && uv run python ../../scripts/smoke-ingestion.py)   # terminal 3
+frontend/                 Next.js website
+backend/api/              Java (Spring Boot) API: accounts, projects, documents, runs, permissions
+backend/agent-runtime/    Python: the nine agents, their tools, document processing
+db/migration/             database schema
+infra/                    Docker Compose files and Dockerfiles
+scripts/                  start, test and deploy scripts
+docs/                     architecture, guides (runbooks), settings (KEYS.md)
 ```
-
-Run an agent end to end (fake LLM, no keys): with the API running and the catalog activated,
-
-```bash
-scripts/run-worker.sh                   # terminal 2: reads rw:agent-commands, runs agents, reports to the API
-scripts/smoke-e2e-worker.py             # terminal 3: starts a Literature Review run and follows it to COMPLETED
-```
-
-Review findings and search project knowledge (Knowledge Hub): with the API, `scripts/run-runtime.sh`,
-`scripts/run-worker.sh` and `scripts/run-ingestion-worker.sh` running,
-`(cd backend/agent-runtime && uv run python ../../scripts/smoke-knowledge.py)` ingests a paper, runs Literature
-Review twice and checks findings with verified evidence, review, sources, search, and the context of the second run.
-Compare embedding models on your own labelled pairs with
-`(cd backend/agent-runtime && uv run python -m agent_runtime.embeddings.benchmark benchmarks/sample-pairs.jsonl)`.
-
-Compare papers (Literature Review): with all four processes running, `(cd backend/agent-runtime && uv run python
-../../scripts/smoke-literature-review.py)` ingests two generated papers, reviews them document by document, checks
-the comparison matrix and scores it against `evals/agents/literature-review/gold-sample.json`.
-
-Find papers (Research Discovery): with the API and `scripts/run-worker.sh` running, `python3
-scripts/smoke-discovery.py` runs a discovery and checks that its candidates arrive as CANDIDATE sources, verified,
-without duplicates. By default the scholarly sources are fake (`SCHOLARLY_PROVIDER=fake`); set
-`SCHOLARLY_PROVIDER=live` in `.env` to search OpenAlex and Crossref (see `docs/KEYS.md` for the optional
-`OPENALEX_API_KEY` and `CROSSREF_MAILTO`).
-
-Find research gaps and follow a handoff (Workflows D and E): with all four processes running and the catalog
-activated, `(cd backend/agent-runtime && uv run python ../../scripts/smoke-research-gap.py)` reviews two papers,
-approves findings, runs Research Gap (evidence-backed and speculative gaps with bounded coverage), then accepts its
-proposal to search for papers: the Core maps it to Research Discovery, keeps only valid input fields and starts it
-through the normal path. Proposals are listed at `GET /api/v1/projects/{id}/handoffs` and expire after 14 days.
-
-Formulate questions and hypotheses, then design a study: with the API, runtime and agent worker running and the
-catalog activated (`scripts/publish-catalog.sh --activate`),
-`(cd backend/agent-runtime && uv run python ../../scripts/smoke-design-agents.py)` runs Question and Hypothesis on a
-topic (every hypothesis a HYPOTHESIS finding, weak ones flagged), follows its handoff into Methodology and checks the
-ethics flag. Score runs against the rubrics with two raters:
-`(cd backend/agent-runtime && uv run python -m agent_runtime.evals.rubric ../../evals/agents/methodology/rubric.json ratings.json)`
-(format: `evals/agents/question-hypothesis/ratings-sample.json`).
-
-Analyse a CSV and find datasets: with the API, runtime and agent worker running and the catalog activated,
-`(cd backend/agent-runtime && uv run python ../../scripts/smoke-data-agents.py)` uploads a CSV (the Core checks and
-profiles it), runs Statistical Analysis on it (every number in the result comes from the statistics tool; assumption
-checks, a Vega-Lite chart) and Dataset Discovery (licences copied from the repository records or UNKNOWN). Data files
-are uploaded on a project's Documents page. Dataset search is fake by default; `DATASET_PROVIDER=live` queries
-DataCite, Zenodo and the Hugging Face Hub (no keys). Check the statistics functions against reference values:
-`(cd backend/agent-runtime && uv run python -m agent_runtime.evals.stats_reference ../../evals/agents/statistical-analysis/scenarios.json)`;
-score a dataset run's fields:
-`(cd backend/agent-runtime && uv run python -m agent_runtime.evals.dataset_fields gold.json output.json)`
-(format: `evals/agents/dataset-discovery/gold-sample.json`).
-
-Write and review: with all four processes running and the catalog activated,
-`(cd backend/agent-runtime && uv run python ../../scripts/smoke-writing-agents.py)` fills the project's sources with
-Research Discovery, revises a draft with Academic Writing (cites only project sources by key, marks what needs a
-source, adds the disclosure) and reviews a draft and an uploaded paper with Critical Reviewer (issues located in the
-text, no verdict, citations checked). Score runs with
-`python -m agent_runtime.evals.writing_citations` and `python -m agent_runtime.evals.review_detection` (formats in
-`evals/agents/academic-writing/` and `evals/agents/critical-reviewer/`).
-
-Open the web app: with the API running, `scripts/run-web.sh` serves it at http://localhost:3000 (sign in, projects,
-Ask, agents and their workspaces, documents, runs and results, knowledge, conversations, settings; it proxies `/api/*` to the API). Browser
-uploads go straight to storage, which accepts the origins in `S3_CORS_ORIGINS`. Tests: `(cd frontend && npm test)`
-for unit tests and, with the API, `scripts/run-runtime.sh`, `scripts/run-worker.sh` and
-`scripts/run-ingestion-worker.sh` running, `(cd frontend && npx playwright install chromium && npm run e2e)` for the
-browser journeys. After changing a public route, `scripts/export-openapi.sh` refreshes `contracts/openapi/public.yaml` and the
-web client's types.
-
-## Accounts, operations and production
-
-Account emails: in development `MAIL_PROVIDER=log` writes verification and reset links to the API log and sign-in
-does not wait for verification. `MAIL_PROVIDER=smtp RW_REQUIRE_EMAIL_VERIFICATION=true scripts/run-api.sh` sends
-them to Mailpit and requires the link, as production does. Every API response carries `X-Trace-Id`; the same id is in
-the audit log and on the worker's log lines of the run (`docs/runbooks/debugging.md`). Health:
-`/actuator/health/liveness`, `/actuator/health/readiness`, metrics at `/actuator/prometheus`.
-
-Hardening checks on the development stack (API started with `MAIL_PROVIDER=smtp FORWARD_HEADERS_STRATEGY=native`):
-
-```bash
-cd backend/agent-runtime
-uv run python ../../scripts/smoke-hardening.py --worker-log worker.log   # email flows, trace, fault injection, headers
-uv run python ../../scripts/load-test.py --users 8 --minutes 2            # latency, throughput, abuse limits
-uv run python ../../scripts/eval-recommendations.py                       # Ch.29 recommendation metrics (153 requests)
-```
-
-Production-like stack: every process in a container behind Caddy, secrets as files, the ingestion worker without
-internet (`docs/runbooks/deploy.md`):
-
-```bash
-cp .env.production.example .env.production && scripts/prod-secrets.sh
-docker compose --env-file .env.production -f infra/compose.prod.yaml --profile local up -d --build
-# publish the catalog (see the runbook), then:
-(cd backend/agent-runtime && uv run python ../../scripts/smoke-prod-stack.py)        # http://localhost:8088
-```
-
-Web app on Vercel, backend on a Docker host: `infra/compose.vercel.yaml` and
-[deploy-vercel](docs/runbooks/deploy-vercel.md). Backend on Render instead: `render.yaml` and
-[deploy-render](docs/runbooks/deploy-render.md) (rehearse locally with `infra/render-sim.yaml`). Free, no card: backend on your laptop behind a Cloudflare
-quick tunnel, `scripts/laptop-backend.sh` and [deploy-laptop-tunnel](docs/runbooks/deploy-laptop-tunnel.md).
-
-Runbooks: [deploy](docs/runbooks/deploy.md), [backup and restore](docs/runbooks/backup-restore.md),
-[debugging a run](docs/runbooks/debugging.md). Security: [risk register](docs/security/risk-register.md);
-accessibility: [manual audit](docs/accessibility/manual-audit.md). CI: `.github/workflows/ci.yml`.
-
-Start the Python agent runtime (internal only, port 8000):
-
-```bash
-scripts/run-runtime.sh                  # needs the API to have run once (Flyway creates its database role)
-(cd backend/agent-runtime && uv run pytest && uv run lint-imports)
-```
-
-No API keys are needed to run anything: the LLM and embeddings default to deterministic fakes.
-See [`docs/KEYS.md`](docs/KEYS.md).
