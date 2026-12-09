@@ -34,6 +34,13 @@ class OperationsIntegrationTest {
     }
 
     @Test
+    void probesAreAlsoOnTheMainPortForPlatformHealthChecks() throws Exception {
+        mvc.perform(get("/livez")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
+        mvc.perform(get("/readyz")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.components").doesNotExist());
+    }
+
+    @Test
     void prometheusMetricsIncludeRequestHistograms() throws Exception {
         mvc.perform(get("/actuator/health/liveness"));
         String body = mvc.perform(get("/actuator/prometheus")).andExpect(status().isOk())

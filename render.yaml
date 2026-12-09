@@ -1,0 +1,200 @@
+# Render Blueprint: the backend on Render, the web app on Vercel (D103, docs/runbooks/deploy-render.md).
+# Render → New → Blueprint → this repository. Values marked `sync: false` are asked for once in the dashboard and are
+# never stored here. Files are stored in an S3-compatible bucket outside Render (Cloudflare R2 or AWS S3): Render
+# has no object storage, and browsers upload straight to the bucket.
+#
+#   rw-api              web service   Spring Boot API (public: the Vercel app's /api rewrite points here)
+#   rw-runtime          private       Python runtime API (intent analysis, embeddings); private network only
+#   rw-agent-worker     worker        runs agents (rw:agent-commands)
+#   rw-ingestion-worker worker        parses and embeds uploaded PDFs (rw:ingestion-commands)
+#   rw-postgres         Postgres 18 with pgvector
+#   rw-keyvalue         Valkey: sessions, rate limits, command streams (noeviction: never drop queued work)
+#
+# Region: every resource must be in the same region (private network). Singapore is closest to South Asia; the region
+# cannot be changed after creation, so set it before the first apply.
+
+envVarGroups:
+  - name: rw-shared
+    envVars:
+      # Password of the runtime's least-privilege database role (Flyway V3 creates it; the agent worker logs in).
+      - key: RUNTIME_DB_PASSWORD
+        generateValue: true
+  - name: rw-runtime
+    envVars:
+      # fake = no keys, sample results. For a real model set LLM_PROVIDER=anthropic here and add ANTHROPIC_API_KEY to
+      # this group in the dashboard (not in this file). docs/KEYS.md lists every setting.
+      - key: LLM_PROVIDER
+        value: fake
+      - key: EMBEDDING_PROVIDER
+        value: fake
+      - key: SCHOLARLY_PROVIDER
+        value: fake
+      - key: DATASET_PROVIDER
+        value: fake
+      - key: LOG_FORMAT
+        value: json
+
+databases:
+  - name: rw-postgres
+    region: singapore
+    plan: 0.1c-256mb
+    postgresMajorVersion: "18"
+    databaseName: research_workspace
+    user: rw
+    ipAllowList: []            # private network only
+
+services:
+  - type: keyvalue
+    name: rw-keyvalue
+    region: singapore
+    plan: 256mb
+    maxmemoryPolicy: noeviction
+    ipAllowList: []            # private network only
+
+  - type: web
+    name: rw-api
+    runtime: docker
+    region: singapore
+    # The API needs about 550 MB (measured); Render's next size after 512 MB is 2 GB.
+    plan: 1c-2g
+    dockerContext: .
+    dockerfilePath: ./infra/docker/api.Dockerfile
+    healthCheckPath: /readyz
+    envVars:
+      - key: API_PORT
+        value: 10000
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError
+      - key: DATABASE_URL
+        fromDatabase: {name: rw-postgres, property: connectionString}
+      - key: POSTGRES_USER
+        fromDatabase: {name: rw-postgres, property: user}
+      - key: POSTGRES_PASSWORD
+        fromDatabase: {name: rw-postgres, property: password}
+      - key: DB_POOL_SIZE
+        value: 8
+      - key: REDIS_HOST
+        fromService: {type: keyvalue, name: rw-keyvalue, property: host}
+      - key: REDIS_PORT
+        fromService: {type: keyvalue, name: rw-keyvalue, property: port}
+      - key: RUNTIME_HOSTPORT
+        fromService: {type: pserv, name: rw-runtime, property: hostport}
+      - fromGroup: rw-shared
+      # The Vercel address, e.g. https://research-workspace.vercel.app (emailed links).
+      - key: WEB_BASE_URL
+        sync: false
+      # Same value goes into Vercel as RW_PROXY_SECRET (copy it from this service's Environment page).
+      - key: RW_PROXY_SHARED_SECRET
+        generateValue: true
+      # Object storage (Cloudflare R2: https://<account-id>.r2.cloudflarestorage.com for both endpoints).
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_PUBLIC_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_CREATE_BUCKET
+        value: false             # the bucket and its CORS rule are created in the storage provider's dashboard
+      # Service identities (ES256 PEM text; scripts/render-keys.sh creates a new set).
+      - key: RW_CORE_API_PRIVATE_KEY
+        sync: false
+      - key: RW_CORE_API_PUBLIC_KEY
+        sync: false
+      - key: RW_AGENT_RUNTIME_PUBLIC_KEY
+        sync: false
+      - key: RW_CI_PUBLISHER_PUBLIC_KEY
+        sync: false
+      # Account emails (required in production: sign-in waits for the emailed link).
+      - key: MAIL_FROM
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: 587
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_STARTTLS
+        value: true
+
+  - type: pserv
+    name: rw-runtime
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    dockerContext: .
+    dockerfilePath: ./infra/docker/runtime.Dockerfile
+    envVars:
+      - key: RW_PROCESS
+        value: api
+      - key: PORT
+        value: 10000
+      - key: CORE_API_HOSTPORT
+        fromService: {type: web, name: rw-api, property: hostport}
+      - key: REDIS_HOST
+        fromService: {type: keyvalue, name: rw-keyvalue, property: host}
+      - key: REDIS_PORT
+        fromService: {type: keyvalue, name: rw-keyvalue, property: port}
+      - fromGroup: rw-runtime
+      - key: AGENT_RUNTIME_PRIVATE_KEY
+        sync: false
+      - key: CORE_API_PUBLIC_KEY
+        sync: false
+
+  - type: worker
+    name: rw-agent-worker
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    dockerContext: .
+    dockerfilePath: ./infra/docker/runtime.Dockerfile
+    envVars:
+      - key: RW_PROCESS
+        value: agent-worker
+      - key: DATABASE_URL         # only to build the runtime role's connection (checkpoints)
+        fromDatabase: {name: rw-postgres, property: connectionString}
+      - fromGroup: rw-shared
+      - key: CORE_API_HOSTPORT
+        fromService: {type: web, name: rw-api, property: hostport}
+      - key: REDIS_HOST
+        fromService: {type: keyvalue, name: rw-keyvalue, property: host}
+      - key: REDIS_PORT
+        fromService: {type: keyvalue, name: rw-keyvalue, property: port}
+      - fromGroup: rw-runtime
+      - key: AGENT_RUNTIME_PRIVATE_KEY
+        sync: false
+      - key: CORE_API_PUBLIC_KEY
+        sync: false
+
+  - type: worker
+    name: rw-ingestion-worker
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    dockerContext: .
+    dockerfilePath: ./infra/docker/runtime.Dockerfile
+    envVars:
+      - key: RW_PROCESS
+        value: ingestion-worker
+      - key: CORE_API_HOSTPORT
+        fromService: {type: web, name: rw-api, property: hostport}
+      - key: RUNTIME_HOSTPORT
+        fromService: {type: pserv, name: rw-runtime, property: hostport}
+      - key: REDIS_HOST
+        fromService: {type: keyvalue, name: rw-keyvalue, property: host}
+      - key: REDIS_PORT
+        fromService: {type: keyvalue, name: rw-keyvalue, property: port}
+      - fromGroup: rw-runtime
+      - key: PARSER_MEMORY_MB
+        value: 384
+      - key: AGENT_RUNTIME_PRIVATE_KEY
+        sync: false
+      - key: CORE_API_PUBLIC_KEY
+        sync: false

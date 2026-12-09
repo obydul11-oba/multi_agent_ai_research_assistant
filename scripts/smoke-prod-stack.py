@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "backend" / "agent-runtime" / "tests"))
 from pdfgen import build_pdf  # noqa: E402
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8088"
-MAILPIT = "http://localhost:8025"
+MAILPIT = os.environ.get("SMOKE_MAILPIT", "http://localhost:8025")
 # SMOKE_ENV_FILE and SMOKE_COMPOSE_FILES (colon separated) select another layout, e.g. the Vercel backend:
 #   SMOKE_COMPOSE_FILES=infra/compose.prod.yaml:infra/compose.vercel.yaml ... smoke-prod-stack.py http://localhost:3000
 COMPOSE = ["docker", "compose", "--env-file", os.environ.get("SMOKE_ENV_FILE", str(ROOT / ".env.production"))]
@@ -134,7 +134,7 @@ for _ in range(240):
     if st["status"] in ("READY", "PARTIAL", "FAILED") and st.get("jobStatus") in ("SUCCEEDED", "FAILED"):
         break
     time.sleep(1)
-check("document READY (worker on the internal network only)", st["status"] == "READY", json.dumps(st)[:200])
+check("document READY", st["status"] == "READY", json.dumps(st)[:200])
 
 # ---- an agent run ----------------------------------------------------------------------------------------------------
 s, conv, _ = user.call("POST", f"/api/v1/projects/{pid}/conversations", {"agentId": "research-discovery", "title": "x"})
@@ -169,7 +169,11 @@ if os.environ.get("SMOKE_FORWARDED_IP_CHECK"):
 PROBE = ("import socket,sys\ntry:\n socket.create_connection(('1.1.1.1',443),timeout=5); print('OPEN')\n"
          "except OSError as e:\n print('BLOCKED', e)")
 r = compose("exec", "-T", "ingestion-worker", "python", "-c", PROBE)
-check("ingestion worker cannot reach the internet", r.stdout.startswith("BLOCKED"), (r.stdout + r.stderr).strip())
+if os.environ.get("SMOKE_PLATFORM_EGRESS"):
+    # Platforms without egress control (Render, D103): reported, not checked; the parse sandbox is the only barrier.
+    print(f"INFO  ingestion worker internet access (not restricted on this platform): {r.stdout.strip()}")
+else:
+    check("ingestion worker cannot reach the internet", r.stdout.startswith("BLOCKED"), (r.stdout + r.stderr).strip())
 r = compose("exec", "-T", "agent-worker", "python", "-c", PROBE)
 check("agent worker can (providers)", r.stdout.startswith("OPEN"), (r.stdout + r.stderr).strip())
 r = compose("ps", "--format", "json")

@@ -1,0 +1,146 @@
+# Local rehearsal of the Render deployment (render.yaml, D103): the same images with the environment Render gives
+# them: Valkey 8 with noeviction, DATABASE_URL / REDIS_HOST / *_HOSTPORT instead of ready-made URLs, PORT 10000, the
+# workers chosen by RW_PROCESS, the memory of the render.yaml plans (2 GB for the API, 512 MB for the others). Stand-ins: SeaweedFS for R2 (bucket created
+# here; on R2 in its dashboard), Mailpit for SMTP. Uses the key copies in .secrets/prod/ (scripts/prod-secrets.sh) and the local .env values.
+# Always pass -p rwrender: .env sets COMPOSE_PROJECT_NAME for the development stack, which would otherwise win
+# over `name:` below and mix these containers into it.
+#   docker compose -p rwrender --env-file .env -f infra/render-sim.yaml up -d      # API on http://localhost:10000
+#   docker compose -p rwrender --env-file .env -f infra/render-sim.yaml down -v
+name: rwrender
+
+x-limits: &limits
+  mem_limit: 512m
+  cpus: 0.5
+
+# Key files mounted one by one: .secrets/prod itself is private (700) and the images run as a non-root user.
+x-keys: &keys
+  - ../.secrets/prod/core-api.key.pem:/keys/core-api.key.pem:ro
+  - ../.secrets/prod/core-api.pub.pem:/keys/core-api.pub.pem:ro
+  - ../.secrets/prod/agent-runtime.key.pem:/keys/agent-runtime.key.pem:ro
+  - ../.secrets/prod/agent-runtime.pub.pem:/keys/agent-runtime.pub.pem:ro
+  - ../.secrets/prod/ci-publisher.pub.pem:/keys/ci-publisher.pub.pem:ro
+
+x-runtime-env: &runtime-env
+  CORE_API_HOSTPORT: rw-api:10000
+  REDIS_HOST: rw-keyvalue
+  REDIS_PORT: "6379"
+  LLM_PROVIDER: fake
+  EMBEDDING_PROVIDER: fake
+  SCHOLARLY_PROVIDER: fake
+  DATASET_PROVIDER: fake
+  LOG_FORMAT: json
+  AGENT_RUNTIME_PRIVATE_KEY_FILE: /keys/agent-runtime.key.pem
+  CORE_API_PUBLIC_KEY_FILE: /keys/core-api.pub.pem
+
+services:
+  rw-postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_DB: research_workspace
+      POSTGRES_USER: rw
+      POSTGRES_PASSWORD: render-sim-db-password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rw -d research_workspace"]
+      interval: 3s
+      retries: 30
+
+  rw-keyvalue:
+    image: valkey/valkey:8
+    command: ["valkey-server", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      retries: 30
+
+  storage:
+    image: chrislusf/seaweedfs:4.56
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        printf '{"identities":[{"name":"rw","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json &&
+        exec /usr/bin/weed server -dir=/data -ip=storage -ip.bind=0.0.0.0
+        -master.volumeSizeLimitMB=256 -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    ports: ["127.0.0.1:8335:8333"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports: ["127.0.0.1:8026:8025"]
+
+  rw-api:
+    image: rw-api:dev
+    mem_limit: 2g               # plan 1c-2g: the API needs about 550 MB, more than the 512 MB plan
+    cpus: 1
+    depends_on:
+      rw-postgres: {condition: service_healthy}
+      rw-keyvalue: {condition: service_healthy}
+      storage: {condition: service_healthy}
+    ports: ["127.0.0.1:10000:10000"]
+    environment:
+      API_PORT: "10000"
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError
+      DATABASE_URL: postgresql://rw:render-sim-db-password@rw-postgres:5432/research_workspace
+      POSTGRES_USER: rw
+      POSTGRES_PASSWORD: render-sim-db-password
+      DB_POOL_SIZE: "8"
+      RUNTIME_DB_PASSWORD: "q+/w=render/sim=="
+      REDIS_HOST: rw-keyvalue
+      REDIS_PORT: "6379"
+      RUNTIME_HOSTPORT: rw-runtime:10000
+      WEB_BASE_URL: http://localhost:3001
+      RW_PROXY_SHARED_SECRET: render-sim-proxy-secret
+      S3_ENDPOINT: http://storage:8333
+      S3_PUBLIC_ENDPOINT: http://localhost:8335
+      S3_BUCKET: research-workspace
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_REGION: auto
+      S3_CREATE_BUCKET: "true"          # stand-in only; on R2 the bucket and CORS rule come from its dashboard
+      S3_CORS_ORIGINS: http://localhost:3001
+      RW_CORE_API_PRIVATE_KEY_FILE: /keys/core-api.key.pem
+      RW_CORE_API_PUBLIC_KEY_FILE: /keys/core-api.pub.pem
+      RW_AGENT_RUNTIME_PUBLIC_KEY_FILE: /keys/agent-runtime.pub.pem
+      RW_CI_PUBLISHER_PUBLIC_KEY_FILE: /keys/ci-publisher.pub.pem
+      MAIL_FROM: Research Workspace <no-reply@localhost>
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_STARTTLS: "false"
+    volumes: *keys
+
+  rw-runtime:
+    image: rw-runtime:dev
+    <<: *limits
+    environment:
+      <<: *runtime-env
+      RW_PROCESS: api
+      PORT: "10000"
+    volumes: *keys
+
+  agent-worker:
+    image: rw-runtime:dev
+    <<: *limits
+    depends_on: [rw-api]
+    environment:
+      <<: *runtime-env
+      RW_PROCESS: agent-worker
+      DATABASE_URL: postgresql://rw:render-sim-db-password@rw-postgres:5432/research_workspace
+      RUNTIME_DB_PASSWORD: "q+/w=render/sim=="
+    volumes: *keys
+
+  ingestion-worker:
+    image: rw-runtime:dev
+    <<: *limits
+    depends_on: [rw-api]
+    environment:
+      <<: *runtime-env
+      RW_PROCESS: ingestion-worker
+      RUNTIME_HOSTPORT: rw-runtime:10000
+      PARSER_MEMORY_MB: "384"
+    volumes: *keys

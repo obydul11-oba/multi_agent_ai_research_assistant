@@ -19,8 +19,10 @@ COPY contracts /app/contracts
 COPY backend/agent-runtime ./
 RUN uv sync --frozen --no-dev $EXTRAS
 COPY infra/docker/secrets-entrypoint.sh /usr/local/bin/secrets-entrypoint
+COPY infra/docker/runtime-start.sh /usr/local/bin/runtime-start
 USER app
 EXPOSE 8000
 ENTRYPOINT ["secrets-entrypoint"]
-# Default: the runtime API. Workers: python -m agent_runtime.orchestrator.worker | agent_runtime.ingestion.worker
-CMD ["uvicorn", "agent_runtime.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+# Default: the process named by RW_PROCESS (api on PORT, default 8000; agent-worker; ingestion-worker).
+# Compose may still pass the command directly (python -m agent_runtime.orchestrator.worker | ...ingestion.worker).
+CMD ["runtime-start"]

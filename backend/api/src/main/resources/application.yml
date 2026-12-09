@@ -145,6 +145,9 @@ management:
       show-details: never
       probes:
         enabled: true
+        # /livez and /readyz also on the main port: platforms that route one port (Render, D103) health-check
+        # through it while the management port stays private.
+        add-additional-paths: true
       # Ch.26.3: liveness = the process responds (never an external dependency: no restart loops);
       # readiness = database and Redis reachable (migrations ran before the context started).
       group:
