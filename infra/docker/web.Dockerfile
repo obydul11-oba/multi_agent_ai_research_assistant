@@ -7,7 +7,8 @@ RUN npm ci --no-audit --no-fund
 COPY contracts /src/contracts
 COPY frontend ./
 ENV NEXT_TELEMETRY_DISABLED=1 NEXT_OUTPUT=standalone
-RUN npm run build
+# public/ may be empty, and Git keeps no empty folders: make sure it exists for the COPY below.
+RUN mkdir -p public && npm run build
 
 FROM node:22-alpine
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
