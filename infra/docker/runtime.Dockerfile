@@ -3,7 +3,7 @@
 #   docker build -f infra/docker/runtime.Dockerfile --build-arg EXTRAS="--extra docling --extra bge" -t rw-runtime:full .
 # The repository layout is kept (/app/backend/agent-runtime, /app/contracts): manifests and intent rules are read
 # from contracts/.
-FROM ghcr.io/astral-sh/uv:0.9 AS uv
+FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
 FROM python:3.12-slim
 COPY --from=uv /uv /usr/local/bin/uv
