@@ -27,7 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Layout-aware PDF parser (Ch.22.2 primary). Heavy: CPU torch and layout models. `uv sync --extra docling`.
-docling = ["docling>=2", "torch", "torchvision"]
+docling = ["docling>=2.158.0", "torch", "torchvision"]
 # BGE-M3 embeddings (Ch.23.2 starting candidate, 1024 dims), self-hosted. `uv sync --extra bge`.
 bge = ["sentence-transformers>=5", "torch"]
 
